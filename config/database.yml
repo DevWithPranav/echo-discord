@@ -1,0 +1,53 @@
+# ─────────────────────────────────────────────────────────────────
+#  Database configuration
+#  Run `npm run setup` to pick a database interactively.
+#
+#  "${NAME}" is read from .env, so secrets never live in this file.
+#  "${NAME:-fallback}" uses the fallback when NAME is not set.
+# ─────────────────────────────────────────────────────────────────
+
+# Which database the bot uses:
+#   d1 | sqlite | mongodb | mysql (also MariaDB) | postgres | none
+driver: d1
+
+# Create missing tables/collections and columns for your models on startup.
+# It only ever adds — it never drops or changes existing data.
+sync: true
+
+# Print every database query to the console (for debugging).
+logging: false
+
+connections:
+  # Cloudflare D1 — serverless SQLite reached over Cloudflare's HTTP API.
+  # The API token needs the "D1 Write" (D1 Edit) permission.
+  d1:
+    accountId: "${CLOUDFLARE_ACCOUNT_ID}"
+    databaseId: "${CLOUDFLARE_D1_DATABASE_ID}"
+    apiToken: "${CLOUDFLARE_API_TOKEN}"
+
+  # SQLite — one local file, zero setup.   Driver: npm install better-sqlite3
+  sqlite:
+    file: ./data/bot.sqlite
+
+  # MongoDB                                Driver: npm install mongoose
+  mongodb:
+    uri: "${MONGO_URI}"
+    database: "${MONGO_DB_NAME:-echo-bot}"
+
+  # MySQL / MariaDB                        Driver: npm install mysql2
+  mysql:
+    url: "${MYSQL_URL}" # mysql://user:password@host:3306/database
+    # Or use separate fields instead of url:
+    # host: localhost
+    # port: 3306
+    # user: root
+    # password: "${MYSQL_PASSWORD}"
+    # database: echo_bot
+    # ssl: false
+    # pool: 10
+
+  # PostgreSQL                             Driver: npm install pg
+  postgres:
+    url: "${POSTGRES_URL}" # postgres://user:password@host:5432/database
+    # ssl: true    # most cloud hosts (Neon, Supabase, Railway) need this
+    # pool: 10

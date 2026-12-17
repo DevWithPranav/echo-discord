@@ -12,3 +12,9 @@ logs/
 package-lock.json
 pnpm-lock.yaml
 yarn.lock
+
+# Local SQLite databases
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

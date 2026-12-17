@@ -1,10 +1,11 @@
 import dotenv from 'dotenv';
+import { Events } from 'discord.js';
 import client from './bot/botClientOptions.js';
 import logger from './logger.js';
 import loadHandlers from './bot/loadHandlers.js';
 import loadEvents from './handlers/loaders/loadEvents.js';
 import loadComponents from './handlers/loaders/loadComponents.js';
-import connectMongo from './database/mongoConnect.js'; // 🧠 MongoDB connection
+import { connectDatabase, db } from './database/index.js'; // 🗄️ Database (config/database.yml)
 
 dotenv.config({ quiet: true });
 
@@ -14,11 +15,28 @@ const gracefulShutdown = async (signal) => {
     try {
         await client.destroy();
         logger.info('Client destroyed successfully.');
+        await db.close();
     } catch (error) {
         logger.error('Error during shutdown:', error);
     } finally {
         process.exit(0);
     }
+};
+
+// Posts the database status to DB_LOG_CHANNEL_ID once the bot is online (first shard only).
+const announceDatabase = async (client) => {
+    const channelId = process.env.DB_LOG_CHANNEL_ID;
+    const isFirstShard = (client.shard?.ids?.[0] ?? 0) === 0;
+    if (!channelId || !db.connected || !isFirstShard) return;
+
+    const channel = await client.channels.fetch(channelId).catch(() => null);
+    if (!channel?.isTextBased()) {
+        logger.warn(`DB_LOG_CHANNEL_ID (${channelId}) is not a text channel the bot can see.`);
+        return;
+    }
+    await channel
+        .send(`📦 **Database connected:** ${db.label}`)
+        .catch((err) => logger.warn(`Could not post database status: ${err.message}`));
 };
 
 const startBot = async () => {
@@ -30,8 +48,10 @@ const startBot = async () => {
         console.log('🧩 System'.cyan, '>>'.blue, 'VERSION 1.01.00'.red, 'Loaded'.green);
         console.log(`\u001b[0m`);
 
-        // 🧠 Connect to MongoDB first
-        await connectMongo(client); 
+        // 🗄️ Connect to the database first (driver chosen in config/database.yml)
+        await connectDatabase();
+        client.db = db;
+        client.once(Events.ClientReady, () => announceDatabase(client));
 
         // 📦 Load bot systems
         await Promise.all([
@@ -45,7 +65,7 @@ const startBot = async () => {
             throw new Error('BOT_TOKEN is not defined in environment variables.');
         }
 
-        // 🚀 Login after MongoDB and systems are ready
+        // 🚀 Login after the database and systems are ready
         await client.login(token);
        // logger.info('🤖 Bot logged in successfully.');
 
