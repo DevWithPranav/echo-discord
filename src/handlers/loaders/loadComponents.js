@@ -3,11 +3,9 @@ import client from "../../bot/botClientOptions.js";
 import logger from "../../logger.js";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import colors from "colors";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { botConfig } from "../../bot/config.js";
 
 const emoji = {
   load: "📦",
@@ -23,7 +21,7 @@ client.components = new Collection();
 const loadComponents = async () => {
   console.log(`${emoji.system} System`.cyan, ">>".blue, "Loading Components...".green);
 
-  const basePath = path.join(__dirname, "..", "..", "components");
+  const basePath = botConfig.paths.components; // `paths.components` in config/bot.yml
 
   if (!fs.existsSync(basePath)) {
     console.log(`${emoji.warn} System`.cyan, ">>".blue, "Components folder not found.".yellow);

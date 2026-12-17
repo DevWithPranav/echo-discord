@@ -14,6 +14,7 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
 - [Requirements](#requirements)
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
+  - [Bot settings](#bot-settings)
 - [Usage](#usage)
   - [Slash Commands](#slash-commands)
   - [Events](#events)
@@ -32,6 +33,7 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
 
 - **File-based handlers.** Commands, events, buttons, select menus and modals are loaded automatically from their folders. Add a file and it is live.
 - **Automatic sharding.** The bot starts through discord.js's `ShardingManager`, which picks the shard count and respawns shards that crash.
+- **Configured, not coded.** Intents, presence, command registration, error replies, user-facing texts, logging, sharding and folder layout are all set in `config/bot.yml` and checked at startup.
 - **One database API, many backends.** Define a model once and use the same `create` / `find` / `update` / `delete` calls on Cloudflare D1, SQLite, MongoDB, MySQL/MariaDB or PostgreSQL. Tables and columns are created on startup.
 - **Interactive setup.** `npm run setup` collects your credentials, configures the database and installs only the driver you need.
 - **Structured logging.** Winston-based logging with daily-rotated, compressed log files and colored console output in development.
@@ -63,9 +65,9 @@ npm run setup
 
 The setup asks for your bot token and application ID (if they are not already in `.env`), and for the database to use and its connection details. It then installs that database's driver, offers to remove drivers you no longer need, and tests the connection.
 
-**3. Enable privileged intents.**
+**3. Choose your intents (optional).**
 
-In the Developer Portal, open your application's **Bot** page and enable the **Presence**, **Server Members** and **Message Content** intents. The bot cannot log in without them.
+By default the bot only uses the `Guilds` intent, which is all that slash commands, buttons, select menus and modals need. If your features need more, such as member events or message content, add them under `client.intents` in `config/bot.yml`. Privileged intents (`GuildMembers`, `GuildPresences`, `MessageContent`) must also be enabled on your application's **Bot** page in the Developer Portal, or the bot cannot log in.
 
 **4. Start the bot.**
 
@@ -73,15 +75,16 @@ In the Developer Portal, open your application's **Bot** page and enable the **P
 npm start
 ```
 
-On startup the bot connects to the database, creates any missing tables or columns, loads all handlers, registers slash commands with Discord and logs in.
+On startup the bot connects to the database (if one is configured), creates any missing tables or columns, loads all handlers, registers slash commands with Discord if they changed, and logs in.
 
 ## Configuration
 
-Configuration lives in two files:
+Configuration lives in three files:
 
 | File | Purpose |
 |---|---|
 | `.env` | Secrets and runtime settings. Never commit this file. |
+| `config/bot.yml` | How the bot behaves: client options, presence, command registration, error replies, texts, logging, sharding and folders. See [Bot settings](#bot-settings). |
 | `config/database.yml` | Which database to use and how to connect. Refers to secrets in `.env` with `${NAME}` placeholders. |
 
 `npm run setup` writes both files for you. To configure by hand, copy `.env.example` to `.env` and edit the values.
@@ -92,17 +95,57 @@ Configuration lives in two files:
 |---|---|---|
 | `BOT_TOKEN` | Yes | Bot token from the Developer Portal. Regenerate it immediately if it leaks. |
 | `DISCORD_ID` | Yes | Application ID, used to register slash commands. |
-| `NODE_ENV` | No | `development` (default) or `production`. Production disables console logging and lowers the default log level to `info`. |
-| `BOT_ERROR_LOG_CHANNEL` | No | Channel ID where error reports are posted. |
-| `DB_LOG_CHANNEL_ID` | No | Channel ID where the database connection status is posted at startup. |
-| `DISCORD_STATUS` | No | Comma-separated list of status messages; the bot picks one at random each interval. |
-| `STATUS_UPDATE_INTERVAL` | No | Milliseconds between status changes. Default: `3600000` (1 hour). |
-| `LOG_LEVEL` | No | `error`, `warn`, `info` or `debug`. Default: `debug` in development, `info` in production. |
-| `LOG_PATH` | No | Directory for log files. Default: `./logs`. |
-| `SERVICE_NAME` | No | Service name attached to every log entry. |
+| `DEV_GUILD_ID` | No | Server ID for registering slash commands instantly while developing (`commands.scope: guild` in `config/bot.yml`). |
+| `NODE_ENV` | No | `development` (default) or `production`. In production, `logging.level: auto` means `info` and `logging.console: auto` turns console output off. |
+| `BOT_ERROR_LOG_CHANNEL` | No | Channel ID where error reports are posted (`logging.channels.errors`). |
+| `DB_LOG_CHANNEL_ID` | No | Channel ID where the database connection status is posted at startup (`logging.channels.database`). |
+| `LOG_LEVEL` | No | Overrides `logging.level`: `error`, `warn`, `info`, `http`, `verbose`, `debug` or `silly`. |
+| `LOG_PATH` | No | Overrides `logging.directory`. Default: `./logs`. |
+| `SERVICE_NAME` | No | Overrides `logging.serviceName`, which is attached to every log entry. |
 | `DATABASE_CONFIG` | No | Path to an alternative database config file. Default: `config/database.yml`. |
+| `BOT_CONFIG` | No | Path to an alternative bot config file. Default: `config/bot.yml`. |
 
 Database credentials (`MONGO_URI`, `POSTGRES_URL`, and so on) are listed under [Supported databases](#supported-databases).
+
+The variables marked "Overrides" are read through `${NAME}` placeholders in `config/bot.yml`, so you can change the setting in either place, or replace the placeholder with a fixed value.
+
+### Bot settings
+
+Everything in `config/bot.yml` is optional: a missing setting uses its default, and the shipped file lists every setting with its default and an explanation. Invalid values stop the bot at startup with the name of the setting, for example `config/bot.yml: presence.status must be one of online, idle, dnd, invisible (got "busy")`. Restart the bot after editing the file.
+
+| Section | What it controls |
+|---|---|
+| `client` | Gateway `intents`, `partials`, `allowedMentions` (by default the bot can only ping users, never `@everyone` or roles) and `cacheLimits` to cap memory use. |
+| `presence` | Online `status` and the `activities` shown under the bot's name, rotated every `interval` seconds in `random` or `sequential` `order`. |
+| `commands` | Register slash commands `global`ly or in specific `guildIds`, and whether to register them automatically at startup (`autoDeploy`). |
+| `errors` | Whether error replies are `ephemeral`, their embed `color`, the length of the error code, and an optional `supportUrl` button. |
+| `messages` | Every text users see: unknown command or component, missing permissions, and the error reply. `{placeholders}` are filled in when sent. |
+| `logging` | Log `level`, `directory`, `console` output, file rotation (`files.maxSize`, `files.maxDays`) and the Discord channels for error reports and database status. |
+| `sharding` | Whether to shard at all, `totalShards`, `respawn`, and spawn timing. With `enabled: false` the bot runs in a single process. |
+| `paths` | The folders commands, events, components, handlers and database models are loaded from. |
+
+For example, to show a rotating status and send error replies publicly:
+
+```yaml
+presence:
+  status: idle
+  activities:
+    - "Helping 1,000 servers"            # a custom status
+    - { type: Watching, name: "for /help" }
+  interval: 300
+
+errors:
+  ephemeral: false
+  supportUrl: https://discord.gg/your-invite
+```
+
+Settings are available in your own code too:
+
+```js
+import { botConfig } from "../../bot/config.js";
+
+if (botConfig.commands.scope === "guild") { /* ... */ }
+```
 
 ## Usage
 
@@ -128,7 +171,7 @@ export default {
 };
 ```
 
-Commands are registered globally with Discord every time the bot starts. Errors thrown from `execute` are caught and sent to the central error handler.
+Commands are registered with Discord when the bot starts, but only if they changed since the last registration, so restarts are fast. By default they are registered globally. While developing, set `commands.scope: guild` in `config/bot.yml` and `DEV_GUILD_ID` in `.env` to register them in your test server only, where changes appear instantly. Errors thrown from `execute` are caught and sent to the central error handler.
 
 ### Events
 
@@ -272,7 +315,7 @@ Logs are stored in the `logs` volume and a SQLite database file in the `data` vo
 > Changing `driver` in `config/database.yml` needs a rebuild (`docker compose up -d --build`) so the image gets the right driver. To install a specific driver instead, set `DB_DRIVER`: `DB_DRIVER=mysql docker compose build`.
 
 > [!TIP]
-> Keep `NODE_ENV=development` in `.env` if you want full logs in `docker compose logs`. With `NODE_ENV=production`, the logger writes to the log files only.
+> With `NODE_ENV=production`, the logger writes to the log files only. To see logs in `docker compose logs` as well, set `logging.console: true` in `config/bot.yml`.
 
 ### Running a local database in Docker
 
@@ -369,13 +412,13 @@ logger.info("Something happened");
 logger.error("Something failed", error);
 ```
 
-Log entries are written as JSON to daily-rotated files in `LOG_PATH`: `app-YYYY-MM-DD.log` for `info` and above, and `error-YYYY-MM-DD.log` for errors only. Files are compressed and kept for 14 days. Outside production, logs are also printed to the console in color.
+Log entries are written as JSON to daily-rotated files in `logging.directory` (default `logs/`): `app-YYYY-MM-DD.log` for `info` and above, and `error-YYYY-MM-DD.log` for errors only. Files are compressed, a new file starts at 20 MB, and files are kept for 14 days. Outside production, logs are also printed to the console in color. All of this can be changed under `logging` in `config/bot.yml`.
 
 **Error handling.** Errors thrown in commands and components are passed to `src/events/client/errCreate.js`, which:
 
 1. Generates a short reference code for the error.
-2. Posts the error, its stack trace and where it happened to `BOT_ERROR_LOG_CHANNEL`, if set.
-3. Replies to the user with the same code so they can quote it when they ask for help.
+2. Posts the error, its stack trace and where it happened to the `logging.channels.errors` channel (`BOT_ERROR_LOG_CHANNEL`), if set.
+3. Replies to the user with the same code so they can quote it when they ask for help. The reply's texts, color, visibility and support button are set under `errors` and `messages.error` in `config/bot.yml`.
 
 Unhandled promise rejections and uncaught exceptions are also logged at the process level.
 
@@ -384,7 +427,8 @@ Unhandled promise rejections and uncaught exceptions are also logged at the proc
 | Command | Description |
 |---|---|
 | `npm start` | Start the bot through the sharding manager. |
-| `npm test` | Run the database tests. SQLite and D1 need `better-sqlite3`; set `TEST_MONGO_URI`, `TEST_MYSQL_URL` or `TEST_POSTGRES_URL` to include those databases. |
+| `npm test` | Run the tests: bot config, command registration and the database adapters. SQLite and D1 need `better-sqlite3`; set `TEST_MONGO_URI`, `TEST_MYSQL_URL` or `TEST_POSTGRES_URL` to include those databases. |
+| `npm run commands:deploy` | Register slash commands with Discord now, even if they haven't changed. Add `-- --clear-global` to remove old global commands after switching to `scope: guild`. |
 | `npm run setup` | Interactive setup for credentials and the database. |
 | `npm run db:check` | Test the database connection without starting the bot. |
 
@@ -396,13 +440,16 @@ echo-discord/
 │   ├── workflows/            # ci-cd.yml (pipeline), deploy.yml (SSH deploy)
 │   └── dependabot.yml
 ├── config/
+│   ├── bot.yml               # Bot behavior: client, presence, commands, errors, texts, logging, sharding, paths
 │   └── database.yml          # Database selection and connection settings
 ├── deploy/
 │   └── docker-compose.yml    # Compose file used on the server by CD
 ├── src/
 │   ├── bot/
-│   │   ├── botClientOptions.js   # Discord client: intents, partials
-│   │   └── loadHandlers.js       # Imports everything in handlers/
+│   │   ├── botClientOptions.js   # Discord client built from config/bot.yml
+│   │   ├── config.js             # Loads and validates config/bot.yml (botConfig)
+│   │   ├── loadHandlers.js       # Imports everything in handlers/
+│   │   └── reply.js              # respond(): reply, edit or follow up, whatever the state
 │   ├── commands/<category>/      # Slash commands
 │   ├── components/<category>/    # Buttons, select menus, modals
 │   ├── database/
@@ -417,7 +464,7 @@ echo-discord/
 │   ├── bot.js                    # Bot process (one per shard)
 │   ├── logger.js                 # Winston logger
 │   └── shard.js                  # Entry point: sharding manager
-├── test/database/            # Database test suite (npm test)
+├── test/                     # npm test: bot/ (config, command registration), database/
 ├── .dockerignore
 ├── .env.example              # Template for .env
 ├── Dockerfile                # Production image

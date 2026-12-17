@@ -1,5 +1,7 @@
 import { Events, PermissionsBitField } from 'discord.js';
 import errorHandler from './errCreate.js';
+import { botConfig, formatMessage } from '../../bot/config.js';
+import { respond } from '../../bot/reply.js';
 
 export default {
   name: Events.InteractionCreate,
@@ -27,14 +29,17 @@ async function handleCommand(interaction, client) {
 
   if (!command) {
     console.warn(`⚠️ Command "${interaction.commandName}" not found.`);
-    return await sendErrorReply(interaction, `🚫 Command \`${interaction.commandName}\` not found.`);
+    return await sendErrorReply(
+      interaction,
+      formatMessage(botConfig.messages.commandNotFound, { command: interaction.commandName })
+    );
   }
 
   const missing = checkPermissions(interaction, command.requiredPermissions || []);
   if (missing.length > 0) {
     return await sendErrorReply(
       interaction,
-      `❗ Missing permissions: \`${missing.join(', ')}\`.`
+      formatMessage(botConfig.messages.missingPermissions, { permissions: missing.join(', ') })
     );
   }
 
@@ -51,7 +56,10 @@ async function handleComponent(interaction, client, type) {
 
   if (!handler) {
     console.warn(`⚠️ ${type} "${interaction.customId}" not found.`);
-    return await sendErrorReply(interaction, `🔍 ${type} \`${interaction.customId}\` not found.`);
+    return await sendErrorReply(
+      interaction,
+      formatMessage(botConfig.messages.componentNotFound, { type, id: interaction.customId })
+    );
   }
 
   try {
@@ -69,18 +77,14 @@ function checkPermissions(interaction, requiredPermissions) {
     return [];
   }
 
-  return requiredPermissions.filter(perm => 
+  return requiredPermissions.filter(perm =>
     !bot.permissions.has(PermissionsBitField.Flags[perm])
   );
 }
 
 async function sendErrorReply(interaction, content) {
   try {
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ content, ephemeral: true });
-    } else {
-      await interaction.reply({ content, ephemeral: true });
-    }
+    await respond(interaction, { content }, { ephemeral: botConfig.errors.ephemeral });
   } catch (err) {
     console.error("⚠️ Failed to reply with error message:", err);
   }

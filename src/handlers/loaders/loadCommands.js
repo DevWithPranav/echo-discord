@@ -4,10 +4,8 @@ import logger from "../../logger.js";
 import colors from "colors";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { pathToFileURL } from "node:url";
+import { botConfig } from "../../bot/config.js";
 
 client.commands = new Collection();
 
@@ -19,7 +17,7 @@ const emoji = {
   load: "📦",
 };
 
-const foldersPath = path.resolve(__dirname, "..", "..", "commands");
+const foldersPath = botConfig.paths.commands; // `paths.commands` in config/bot.yml
 
 const loadCommands = async () => {
   try {

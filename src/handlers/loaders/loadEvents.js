@@ -2,11 +2,9 @@ import client from "../../bot/botClientOptions.js";
 import logger from "../../logger.js";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import colors from "colors";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { botConfig } from "../../bot/config.js";
 
 const emoji = {
   system: "🧩",
@@ -19,7 +17,7 @@ const emoji = {
 const loadEvents = async () => {
   console.log(`${emoji.system} System`.cyan, ">>".blue, "Loading Events...".green);
 
-  const basePath = path.join(__dirname, "..", "..", "events");
+  const basePath = botConfig.paths.events; // `paths.events` in config/bot.yml
 
   if (!fs.existsSync(basePath)) {
     console.log(`${emoji.warn} System`.cyan, ">>".blue, "Events folder not found.".yellow);
