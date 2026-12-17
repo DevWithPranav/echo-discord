@@ -4,7 +4,7 @@ import fs from "fs";
 import "winston-daily-rotate-file";
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 // Setup log directory
 const logDirectory = path.resolve(process.env.LOG_PATH || "logs");

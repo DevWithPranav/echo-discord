@@ -3,7 +3,7 @@ import { fileURLToPath } from "url";
 import path from "path";
 import colors from "colors";
 import dotenv from "dotenv";
-dotenv.config();
+dotenv.config({ quiet: true });
 
 // === Constants & Setup ===
 const __filename = fileURLToPath(import.meta.url);

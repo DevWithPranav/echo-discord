@@ -6,7 +6,7 @@ import {
 } from "discord.js";
 import generator from "generate-password";
 import dotenv from "dotenv";
-dotenv.config();
+dotenv.config({ quiet: true });
 
 export default {
   name: "errorHandler",

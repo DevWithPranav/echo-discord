@@ -6,7 +6,7 @@ import loadEvents from './handlers/loaders/loadEvents.js';
 import loadComponents from './handlers/loaders/loadComponents.js';
 import connectMongo from './database/mongoConnect.js'; // 🧠 MongoDB connection
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const gracefulShutdown = async (signal) => {
     logger.info(`System >> ${signal} received. Initiating graceful shutdown...`);

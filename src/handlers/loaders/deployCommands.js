@@ -5,7 +5,7 @@ import dotenv from "dotenv";
 import loadCommands from "./loadCommands.js";
 import logger from "../../logger.js"; // Optional if you want file logging
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const emoji = {
   refresh: "🔄",
