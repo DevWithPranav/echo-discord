@@ -246,17 +246,33 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Create release-v${{ needs.image.outputs.version }} and the GitHub Release
+      - name: Create the release-v${{ needs.image.outputs.version }} branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          # The release branch points at exactly what was deployed and published.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/release-v${VERSION}" > /dev/null 2>&1; then
+            echo "release-v${VERSION} already exists."
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/heads/release-v${VERSION}" -f "sha=${GITHUB_SHA}" > /dev/null
+            echo "Created release-v${VERSION} at ${GITHUB_SHA}."
+          fi
+
+      - name: Create the GitHub Release v${{ needs.image.outputs.version }} from that branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.image.outputs.version }}
           IMAGE: ${{ needs.image.outputs.image }}
         run: |
-          # The release branch points at exactly what was deployed and published.
-          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/heads/release-v${VERSION}" -f "sha=${GITHUB_SHA}" > /dev/null
+          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release v${VERSION} already exists."
+            exit 0
+          fi
           gh release create "v${VERSION}" \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "v${VERSION}" \
+            --target "release-v${VERSION}" \
+            --title "Echo Discord v${VERSION}" \
+            --latest \
             --generate-notes \
             --notes "Install: \`npm create echo-discord@${VERSION}\` · Docker image: \`${IMAGE}:${VERSION}\` · Branch: \`release-v${VERSION}\`"
