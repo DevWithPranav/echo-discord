@@ -46,6 +46,20 @@ export const DEFAULT_MESSAGES = Object.freeze({
   }),
 });
 
+/** Set by `npm run start:dev` (src/dev.js) for the bot process it runs. */
+export const DEV_MODE_ENV = "ECHO_DEV_MODE";
+
+const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Merges overrides into base: groups are merged setting by setting, anything else is replaced. */
+function mergeSettings(base, overrides) {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(overrides)) {
+    result[key] = isPlainObject(value) && isPlainObject(base[key]) ? mergeSettings(base[key], value) : value;
+  }
+  return result;
+}
+
 /** Replaces {name} placeholders with values; unknown placeholders are left as they are. */
 export function formatMessage(template, values = {}) {
   return String(template).replace(/\{(\w+)\}/g, (match, key) => (key in values ? String(values[key]) : match));
@@ -62,8 +76,12 @@ const deepFreeze = (value) => {
 /**
  * Reads config/bot.yml (or $BOT_CONFIG). A missing file or a missing setting means "use the default".
  * Every value is validated here, so a typo fails at startup with the name of the setting.
+ * In dev mode (npm run start:dev) the `development` section is applied on top of the rest.
  */
-export function loadBotConfig(configPath = process.env.BOT_CONFIG || DEFAULT_BOT_CONFIG_PATH) {
+export function loadBotConfig(
+  configPath = process.env.BOT_CONFIG || DEFAULT_BOT_CONFIG_PATH,
+  { devMode = process.env[DEV_MODE_ENV] === "1" } = {}
+) {
   const relative = path.relative(PROJECT_ROOT, configPath);
   const shown = relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : configPath;
   const fail = (message) => new Error(`${shown}: ${message}`);
@@ -77,7 +95,15 @@ export function loadBotConfig(configPath = process.env.BOT_CONFIG || DEFAULT_BOT
     }
   }
   raw = interpolateEnv(raw);
-  if (typeof raw !== "object" || Array.isArray(raw)) throw fail("must contain settings (key: value), not a list.");
+  if (!isPlainObject(raw)) throw fail("must contain settings (key: value), not a list.");
+
+  const { development, ...baseSettings } = raw;
+  if (development !== undefined && development !== null && !isPlainObject(development)) {
+    throw fail("development must be a group of settings.");
+  }
+  if (isPlainObject(development) && "development" in development) throw fail("development can't contain another development section.");
+  raw = devMode && development ? mergeSettings(baseSettings, development) : baseSettings;
+  const warnings = [];
 
   // ── value readers ─────────────────────────────────────────────
   const section = (value, field) => {
@@ -171,10 +197,15 @@ export function loadBotConfig(configPath = process.env.BOT_CONFIG || DEFAULT_BOT
 
   // ── commands ──────────────────────────────────────────────────
   const commands = section(raw.commands, "commands");
-  const scope = choice(commands.scope, "commands.scope", ["global", "guild"], "global");
+  let scope = choice(commands.scope, "commands.scope", ["global", "guild"], "global");
   const guildIds = list(commands.guildIds, "commands.guildIds", []);
   const badIds = guildIds.filter((id) => !SNOWFLAKE.test(id));
   if (badIds.length) throw fail(`commands.guildIds must be server IDs (17–20 digits); got ${badIds.join(", ")}.`);
+  if (scope === "guild" && guildIds.length === 0 && devMode) {
+    // Don't block development over a missing test server: register globally and say how to fix it.
+    scope = "global";
+    warnings.push("Set DEV_GUILD_ID in .env to register commands in your test server, where changes appear instantly. Using global commands for now.");
+  }
   if (scope === "guild" && guildIds.length === 0) {
     throw fail('commands.scope is "guild" but no server IDs are set. Set DEV_GUILD_ID in .env or list them in commands.guildIds.');
   }
@@ -298,6 +329,8 @@ export function loadBotConfig(configPath = process.env.BOT_CONFIG || DEFAULT_BOT
       handlers: folder(paths.handlers, "paths.handlers", "src/handlers"),
       models: folder(paths.models, "paths.models", "src/database/models"),
     },
+    devMode,
+    warnings,
     path: configPath,
   });
 }

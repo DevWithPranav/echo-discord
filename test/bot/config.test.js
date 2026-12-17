@@ -41,8 +41,8 @@ describe("config/bot.yml", () => {
         BOT_ERROR_LOG_CHANNEL: undefined, DB_LOG_CHANNEL_ID: undefined, BOT_OWNER_IDS: undefined },
       () => {
         // The shipped file and a missing file must mean the same thing.
-        const { path: shippedPath, ...shipped } = loadBotConfig(DEFAULT_BOT_CONFIG_PATH);
-        const { path: missingPath, ...defaults } = loadBotConfig(path.join(tmp, "missing.yml"));
+        const { path: shippedPath, ...shipped } = loadBotConfig(DEFAULT_BOT_CONFIG_PATH, { devMode: false });
+        const { path: missingPath, ...defaults } = loadBotConfig(path.join(tmp, "missing.yml"), { devMode: false });
         assert.deepEqual(shipped, defaults);
         return shipped;
       }
@@ -198,6 +198,44 @@ describe("config/bot.yml", () => {
     const config = load("paths:\n  commands: bot/commands\n");
     assert.equal(config.paths.commands, path.join(PROJECT_ROOT, "bot", "commands"));
     assert.equal(config.paths.events, path.join(PROJECT_ROOT, "src", "events"));
+  });
+
+  it("applies the development section only in dev mode", () => {
+    const file = write(
+      "presence:\n  status: online\n  activities: [Live]\nlogging:\n  level: info\n  console: false\n" +
+        "development:\n  presence:\n    status: idle\n  logging:\n    level: debug\n"
+    );
+    const normal = loadBotConfig(file, { devMode: false });
+    assert.equal(normal.devMode, false);
+    assert.equal(normal.presence.status, "online");
+    assert.equal(normal.logging.level, "info");
+
+    const dev = loadBotConfig(file, { devMode: true });
+    assert.equal(dev.devMode, true);
+    assert.equal(dev.presence.status, "idle");
+    assert.deepEqual(dev.presence.activities, [{ type: "Custom", name: "Live" }], "groups are merged, not replaced");
+    assert.equal(dev.logging.level, "debug");
+    assert.equal(dev.logging.console, false);
+
+    assert.throws(() => load("development: true\n"), /development must be a group of settings/);
+    assert.throws(() => load("development:\n  development: {}\n"), /another development section/);
+    assert.throws(() => loadBotConfig(write("development:\n  presence:\n    status: busy\n"), { devMode: true }), /presence.status/);
+  });
+
+  it("falls back to global commands in dev mode when no test server is set", () => {
+    withEnv({ DEV_GUILD_ID: undefined }, () => {
+      const shipped = loadBotConfig(DEFAULT_BOT_CONFIG_PATH, { devMode: true });
+      assert.equal(shipped.commands.scope, "global");
+      assert.match(shipped.warnings[0], /DEV_GUILD_ID/);
+      assert.deepEqual(loadBotConfig(DEFAULT_BOT_CONFIG_PATH, { devMode: false }).warnings, []);
+    });
+    withEnv({ DEV_GUILD_ID: "123456789012345678" }, () => {
+      const shipped = loadBotConfig(DEFAULT_BOT_CONFIG_PATH, { devMode: true });
+      assert.equal(shipped.commands.scope, "guild");
+      assert.deepEqual(shipped.commands.guildIds, ["123456789012345678"]);
+      assert.deepEqual(shipped.warnings, []);
+      assert.equal(loadBotConfig(DEFAULT_BOT_CONFIG_PATH, { devMode: false }).commands.scope, "global", "production is unchanged");
+    });
   });
 
   it("explains files that aren't settings", () => {

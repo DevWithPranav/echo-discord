@@ -50,6 +50,8 @@ const startBot = async () => {
         console.log('\n\u001b[0m');
         console.log('🧩 System'.cyan, '>>'.blue, 'BOT Starting up...'.green);
         console.log('🧩 System'.cyan, '>>'.blue, `Echo Discord v${version}`.cyan, '(MIT License)'.grey);
+        if (botConfig.devMode) console.log('🧩 System'.cyan, '>>'.blue, 'Development mode: the `development` settings in config/bot.yml apply.'.yellow);
+        for (const warning of botConfig.warnings) logger.warn(warning);
         console.log(`\u001b[0m`);
 
         // 🗄️ Connect to the database first (driver chosen in config/database.yml)

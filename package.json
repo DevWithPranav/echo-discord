@@ -5,11 +5,16 @@
   "type": "module",
   "scripts": {
     "start": "node ./src/shard.js",
-    "start:dev": "node ./src/shard.js",
+    "start:dev": "node ./src/dev.js",
     "setup": "node ./src/setup/index.js",
     "db:check": "node ./src/database/check.js",
     "test": "node --test \"test/**/*.test.js\"",
-    "commands:deploy": "node ./src/handlers/loaders/deployCommands.js"
+    "commands:deploy": "node ./src/handlers/loaders/deployCommands.js",
+    "make:command": "node ./src/generators/make.js command",
+    "make:context": "node ./src/generators/make.js context",
+    "make:component": "node ./src/generators/make.js component",
+    "make:event": "node ./src/generators/make.js event",
+    "make:model": "node ./src/generators/make.js model"
   },
   "author": "DevWithPranav",
   "license": "MIT",

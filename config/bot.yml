@@ -133,3 +133,14 @@ paths:
   components: src/components
   handlers: src/handlers
   models: src/database/models
+
+# Overrides for `npm run start:dev` only, applied on top of the settings above.
+# Any setting from this file can go here; groups are merged, everything else is replaced.
+development:
+  commands:
+    # Register commands in your test server (DEV_GUILD_ID) so changes appear instantly.
+    # Without DEV_GUILD_ID the bot warns and registers them globally instead.
+    scope: guild
+  logging:
+    level: debug
+    console: true

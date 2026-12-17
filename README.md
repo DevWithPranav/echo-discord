@@ -15,6 +15,9 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
   - [Bot settings](#bot-settings)
+- [Development](#development)
+  - [Development mode](#development-mode)
+  - [Generating files](#generating-files)
 - [Usage](#usage)
   - [Slash Commands](#slash-commands)
   - [Command rules](#command-rules)
@@ -38,6 +41,7 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
 - **Automatic sharding.** The bot starts through discord.js's `ShardingManager`, which picks the shard count and respawns shards that crash.
 - **Configured, not coded.** Intents, presence, command registration, error replies, user-facing texts, logging, sharding and folder layout are all set in `config/bot.yml` and checked at startup.
 - **One database API, many backends.** Define a model once and use the same `create` / `find` / `update` / `delete` calls on Cloudflare D1, SQLite, MongoDB, MySQL/MariaDB or PostgreSQL. Tables and columns are created on startup.
+- **Fast development loop.** `npm run start:dev` restarts the bot when you save, and `npm run make:command` (and friends) create working starter files.
 - **Interactive setup.** `npm run setup` collects your credentials, configures the database and installs only the driver you need.
 - **Structured logging.** Winston-based logging with daily-rotated, compressed log files and colored console output in development.
 - **Centralized error handling.** Errors are reported to a Discord channel with a reference code, and users get a friendly message with the same code.
@@ -75,10 +79,19 @@ By default the bot only uses the `Guilds` intent, which is all that slash comman
 **4. Start the bot.**
 
 ```bash
-npm start
+npm start           # production: sharded, settings as configured
+npm run start:dev   # while developing: restarts on every save
 ```
 
 On startup the bot connects to the database (if one is configured), creates any missing tables or columns, loads all handlers, registers slash commands with Discord if they changed, and logs in.
+
+**5. Add your first command.**
+
+```bash
+npm run make:command hello
+```
+
+This creates `src/commands/general/hello.js`. Edit it, save, and `start:dev` restarts the bot with it. See [Generating files](#generating-files) for buttons, events, models and more.
 
 ## Configuration
 
@@ -128,6 +141,7 @@ Everything in `config/bot.yml` is optional: a missing setting uses its default, 
 | `logging` | Log `level`, `directory`, `console` output, file rotation (`files.maxSize`, `files.maxDays`) and the Discord channels for error reports and database status. |
 | `sharding` | Whether to shard at all, `totalShards`, `respawn`, and spawn timing. With `enabled: false` the bot runs in a single process. |
 | `paths` | The folders commands, events, components, handlers and database models are loaded from. |
+| `development` | Overrides used only by `npm run start:dev`. Any setting above can go here. See [Development mode](#development-mode). |
 
 For example, to show a rotating status and send error replies publicly:
 
@@ -151,6 +165,58 @@ import { botConfig } from "../../bot/config.js";
 
 if (botConfig.commands.scope === "guild") { /* ... */ }
 ```
+
+## Development
+
+### Development mode
+
+```bash
+npm run start:dev
+```
+
+Development mode is for working on your bot; use `npm start` in production. It:
+
+- **Restarts the bot when you save** a file in `src/`, `config/` or the folders under `paths`, or change `.env`. Type `rs` and Enter to restart by hand. If the bot crashes, it waits for your next save instead of restarting in a loop.
+- **Runs one process** without the sharding manager, so restarts take a second or two.
+- **Applies the `development` section** of `config/bot.yml` on top of your other settings. By default it registers commands in your test server and logs everything to the console:
+
+  ```yaml
+  development:
+    commands:
+      scope: guild      # uses DEV_GUILD_ID from .env
+    logging:
+      level: debug
+      console: true
+  ```
+
+  Set `DEV_GUILD_ID` in `.env` to your test server's ID. Commands registered in one server update instantly, while global commands can take a while to appear. Without it, the bot warns you and registers commands globally.
+
+> [!TIP]
+> Use a separate application (bot token) for development. If the same application also runs in production, its global commands and your test server's commands both show up in your test server.
+
+### Generating files
+
+Generators create a working starter file in the right folder. Leave out the name to be asked for everything:
+
+| Command | Creates |
+|---|---|
+| `npm run make:command <name>` | A slash command in `src/commands/general/`. |
+| `npm run make:context <name>` | A user or message context menu command. |
+| `npm run make:component <customId>` | A button, select menu or modal handler. `{placeholders}` in the customId become values, as in `ticket:close:{id}`. |
+| `npm run make:event <EventName>` | An event listener, such as `guildMemberAdd`. It tells you if the event needs an intent you haven't enabled. |
+| `npm run make:model <Name>` | A database model in `src/database/models/`. |
+
+Options go after `--`:
+
+```bash
+npm run make:command ban -- --description "Ban a member" --category moderation
+npm run make:context "Report message" -- --type message
+npm run make:component "poll:vote:{option}" -- --kind select
+npm run make:event guildCreate -- --once
+npm run make:model Ticket -- --table support_tickets
+```
+
+Existing files are never overwritten unless you add `--force`.
 
 ## Usage
 
@@ -526,7 +592,9 @@ Unhandled promise rejections and uncaught exceptions are also logged at the proc
 | Command | Description |
 |---|---|
 | `npm start` | Start the bot through the sharding manager. |
-| `npm test` | Run the tests: bot config, command rules and routing, command registration and the database adapters. SQLite and D1 need `better-sqlite3`; set `TEST_MONGO_URI`, `TEST_MYSQL_URL` or `TEST_POSTGRES_URL` to include those databases. |
+| `npm run start:dev` | Development mode: one process, `development` settings, restarts on file changes. |
+| `npm run make:<kind> <name>` | Create a command, context menu, component, event or model. See [Generating files](#generating-files). |
+| `npm test` | Run the tests: bot config, command rules and routing, command registration, generators and the database adapters. SQLite and D1 need `better-sqlite3`; set `TEST_MONGO_URI`, `TEST_MYSQL_URL` or `TEST_POSTGRES_URL` to include those databases. |
 | `npm run commands:deploy` | Register slash commands with Discord now, even if they haven't changed. Add `-- --clear-global` to remove old global commands after switching to `scope: guild`. |
 | `npm run setup` | Interactive setup for credentials and the database. |
 | `npm run db:check` | Test the database connection without starting the bot. |
@@ -561,8 +629,10 @@ echo-discord/
 │   │   └── index.js              # defineModel(), db, connectDatabase()
 │   ├── events/<category>/        # Discord event listeners
 │   ├── handlers/loaders/         # Command, event and component loaders; command deployment
+│   ├── generators/               # npm run make:* (templates.js holds the file templates)
 │   ├── setup/                    # npm run setup; installDriver.js (used by the Dockerfile)
 │   ├── bot.js                    # Bot process (one per shard)
+│   ├── dev.js                    # npm run start:dev: watches files and restarts the bot
 │   ├── logger.js                 # Winston logger
 │   └── shard.js                  # Entry point: sharding manager
 ├── test/                     # npm test: bot/ (config, command registration), database/
