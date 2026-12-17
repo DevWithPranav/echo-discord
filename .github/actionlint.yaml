@@ -1,0 +1,7 @@
+# actionlint settings (https://github.com/rhysd/actionlint)
+paths:
+  .github/workflows/deploy.yml:
+    ignore:
+      # Remote ssh commands intentionally expand DEPLOY_PATH / IMAGE on the runner;
+      # both are validated against a strict character set before use.
+      - 'SC2029'

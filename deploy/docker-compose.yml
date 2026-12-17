@@ -1,0 +1,24 @@
+# Used on the server by the CD pipeline (.github/workflows/deploy.yml).
+# It is copied over on every deploy, so don't edit the server's copy.
+#
+# The pipeline writes BOT_IMAGE (pinned by digest) to image.env next to this file.
+# To roll back by hand: put an older image in image.env, then run
+#   docker compose --env-file image.env up -d
+
+services:
+  bot:
+    image: ${BOT_IMAGE:?BOT_IMAGE is set by the deploy pipeline in image.env}
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - logs:/app/logs
+      - data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  logs:
+  data:

@@ -6,6 +6,12 @@ import logger from './logger.js';
 import loadHandlers from './bot/loadHandlers.js';
 import loadEvents from './handlers/loaders/loadEvents.js';
 import loadComponents from './handlers/loaders/loadComponents.js';
+import loadCommands from './handlers/loaders/loadCommands.js';
+import deployCommands from './handlers/loaders/deployCommands.js';
+import loadTasks from './handlers/loaders/loadTasks.js';
+import { reloadTranslations } from './bot/i18n.js';
+import { clientHealth, startHealthServer } from './bot/health.js';
+import { botConfig, PRIVILEGED_INTENTS } from './bot/config.js';
 import { connectDatabase, db } from './database/index.js'; // 🗄️ Database (config/database.yml)
 
 dotenv.config({ quiet: true });
@@ -16,6 +22,7 @@ const gracefulShutdown = async (signal) => {
     logger.info(`System >> ${signal} received. Initiating graceful shutdown...`);
 
     try {
+        client.tasks?.stop();
         await client.destroy();
         logger.info('Client destroyed successfully.');
         await db.close();
@@ -26,15 +33,15 @@ const gracefulShutdown = async (signal) => {
     }
 };
 
-// Posts the database status to DB_LOG_CHANNEL_ID once the bot is online (first shard only).
+// Posts the database status to `logging.channels.database` once the bot is online (first shard only).
 const announceDatabase = async (client) => {
-    const channelId = process.env.DB_LOG_CHANNEL_ID;
+    const channelId = botConfig.logging.channels.database;
     const isFirstShard = (client.shard?.ids?.[0] ?? 0) === 0;
     if (!channelId || !db.connected || !isFirstShard) return;
 
     const channel = await client.channels.fetch(channelId).catch(() => null);
     if (!channel?.isTextBased()) {
-        logger.warn(`DB_LOG_CHANNEL_ID (${channelId}) is not a text channel the bot can see.`);
+        logger.warn(`Database log channel (${channelId}) is not a text channel the bot can see.`);
         return;
     }
     await channel
@@ -47,19 +54,38 @@ const startBot = async () => {
         console.log('\n\u001b[0m');
         console.log('🧩 System'.cyan, '>>'.blue, 'BOT Starting up...'.green);
         console.log('🧩 System'.cyan, '>>'.blue, `Echo Discord v${version}`.cyan, '(MIT License)'.grey);
+        if (botConfig.devMode) console.log('🧩 System'.cyan, '>>'.blue, 'Development mode: the `development` settings in config/bot.yml apply.'.yellow);
+        for (const warning of botConfig.warnings) logger.warn(warning);
         console.log(`\u001b[0m`);
 
         // 🗄️ Connect to the database first (driver chosen in config/database.yml)
-        await connectDatabase();
+        await connectDatabase({ modelsDir: botConfig.paths.models });
         client.db = db;
         client.once(Events.ClientReady, () => announceDatabase(client));
 
         // 📦 Load bot systems
-        await Promise.all([
-           await loadHandlers(),
-           await loadEvents(),
-           await loadComponents(),
-        ]);
+        await loadHandlers();
+        await loadCommands();
+        await loadEvents();
+        await loadComponents();
+
+        // 🌍 Translations (src/locales) and ⏱️ scheduled tasks (src/tasks), which start once online
+        for (const problem of reloadTranslations()) logger.warn(`⚠️ Translations: ${problem}`);
+        await loadTasks();
+        client.once(Events.ClientReady, () => client.tasks.start(client));
+
+        // 🩺 Health endpoint. Under the sharding manager, src/shard.js serves it for all shards.
+        if (!client.shard) startHealthServer(botConfig.health, clientHealth(client, Date.now()), logger);
+
+        // 📝 Register slash commands: first shard only, and only when they changed (commands.autoDeploy)
+        if (botConfig.commands.autoDeploy && (client.shard?.ids?.[0] ?? 0) === 0) {
+            try {
+                await deployCommands();
+            } catch (error) {
+                // The bot still works with the commands Discord already has.
+                logger.error(`Could not register slash commands: ${error.message}`);
+            }
+        }
 
         const token = process.env.BOT_TOKEN;
         if (!token) {
@@ -74,7 +100,16 @@ const startBot = async () => {
         process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
     } catch (error) {
-        logger.error('❌ Fatal startup error:', error);
+        if (error?.code === 'DisallowedIntents' || /disallowed intents/i.test(error?.message ?? '')) {
+            const privileged = botConfig.client.intents.filter((name) => PRIVILEGED_INTENTS.includes(name));
+            logger.error(
+                `❌ Discord rejected the privileged intent(s) ${privileged.join(', ') || '(none configured)'}. ` +
+                'Enable them in the Developer Portal (your app → Bot → Privileged Gateway Intents), ' +
+                'or remove them from config/bot.yml.'
+            );
+        } else {
+            logger.error('❌ Fatal startup error:', error);
+        }
         process.exit(1);
     }
 };
