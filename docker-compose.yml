@@ -7,7 +7,7 @@
 # Set MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD / POSTGRES_PASSWORD in .env first
 # (these databases have no published ports; only the bot can reach them).
 # Then point .env at the service name instead of localhost, e.g.
-#   MYSQL_URL=mysql://echo:<MYSQL_PASSWORD>@mysql:3306/echo_bot
+#   MYSQL_URL=mysql://echo:<MYSQL_PASSWORD>@mysql:3306/echo_bot?allowPublicKeyRetrieval=true
 #   POSTGRES_URL=postgres://echo:<POSTGRES_PASSWORD>@postgres:5432/echo_bot
 #   MONGO_URI=mongodb://mongodb:27017
 

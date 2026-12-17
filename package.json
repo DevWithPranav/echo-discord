@@ -7,7 +7,8 @@
     "start": "node ./src/shard.js",
     "start:dev": "node ./src/shard.js",
     "setup": "node ./src/setup/index.js",
-    "db:check": "node ./src/database/check.js"
+    "db:check": "node ./src/database/check.js",
+    "test": "node --test \"test/**/*.test.js\""
   },
   "author": "DevWithPranav",
   "license": "MIT",

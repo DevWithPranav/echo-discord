@@ -20,6 +20,7 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
   - [Components](#components)
 - [Database](#database)
 - [Docker](#docker)
+- [CI/CD](#cicd)
 - [Logging and Error Handling](#logging-and-error-handling)
 - [Scripts](#scripts)
 - [Project Structure](#project-structure)
@@ -282,7 +283,7 @@ Logs are stored in the `logs` volume and a SQLite database file in the `data` vo
 
    ```env
    POSTGRES_URL=postgres://echo:<POSTGRES_PASSWORD>@postgres:5432/echo_bot
-   MYSQL_URL=mysql://echo:<MYSQL_PASSWORD>@mysql:3306/echo_bot
+   MYSQL_URL=mysql://echo:<MYSQL_PASSWORD>@mysql:3306/echo_bot?allowPublicKeyRetrieval=true
    MONGO_URI=mongodb://mongodb:27017
    ```
 
@@ -299,6 +300,63 @@ docker build -t echo-discord .
 docker run -d --name echo-discord --env-file .env \
   -v echo-logs:/app/logs -v echo-data:/app/data echo-discord
 ```
+
+## CI/CD
+
+GitHub Actions (`.github/workflows/ci-cd.yml`) runs on every push to the branches below and on every pull request.
+
+| Branch | What happens |
+|---|---|
+| `dev` (default) | Checks, tests and a Docker build. Nothing is published. |
+| `dev-server` | The above, then publishes the `:dev-server` image and deploys it to the **dev-server** environment. |
+| `production` | The above, then publishes the `:production` image and deploys it to the **production** environment after a manual approval. |
+| `release` | The above, then publishes `:X.Y.Z`, `:X.Y` and `:latest` and creates the GitHub Release `vX.Y.Z` from the `version` in `package.json`. |
+| `lts` | The above, then publishes the `:lts` image. |
+| Pull requests | Checks, tests and a Docker build. Nothing is published. |
+
+**Checks** run on Node.js 22 and 24: a syntax check of every file, `npm audit` of the production dependencies, and a lint of the workflows. **Tests** (`npm test`) run the database suite against Cloudflare D1 (a local mock of its HTTP API), SQLite, and real MongoDB, MySQL and PostgreSQL containers.
+
+Images are published to the GitHub Container Registry as `ghcr.io/devwithpranav/echo-discord`, and every image is also tagged `sha-<commit>`. Dependabot opens weekly pull requests against `dev` for npm packages, GitHub Actions and the Docker base image.
+
+> [!NOTE]
+> To publish a new release, bump `version` in `package.json` and push to `release`. If that version has already been released, the image is still built and tested, but no new release is created.
+
+### Setting up deployment
+
+Deploys run `docker compose` on your server over SSH, using `deploy/docker-compose.yml` and the image pinned by its digest. Until an environment's secrets are added, its deploy step is skipped with a warning.
+
+**1. Prepare the server** (once per environment):
+
+```bash
+# Install Docker (https://docs.docker.com/engine/install/), then:
+mkdir -p ~/echo-discord
+nano ~/echo-discord/.env     # same format as .env.example
+```
+
+The `.env` file stays on the server; CI never sends it. Use a **separate Discord bot token** for `dev-server`, so the test bot and the live bot don't answer the same commands.
+
+**2. Create a deploy key** on your computer, and allow it on the server:
+
+```bash
+ssh-keygen -t ed25519 -f echo-deploy -N ""
+ssh-copy-id -i echo-deploy.pub <user>@<server>
+ssh-keyscan -H <server>          # output goes in SSH_KNOWN_HOSTS
+```
+
+**3. Add the settings** in GitHub under **Settings → Environments → `dev-server` / `production`**:
+
+| Name | Type | Value |
+|---|---|---|
+| `SSH_HOST` | Secret | Server hostname or IP |
+| `SSH_USER` | Secret | SSH user that can run Docker |
+| `SSH_PRIVATE_KEY` | Secret | Contents of `echo-deploy` (the private key) |
+| `SSH_KNOWN_HOSTS` | Secret | Output of `ssh-keyscan -H <server>` |
+| `SSH_PORT` | Secret (optional) | Defaults to `22` |
+| `DEPLOY_PATH` | Variable (optional) | Folder in the user's home, defaults to `echo-discord` |
+
+Each environment only accepts deploys from its own branch, and `production` requires your approval before a deploy starts.
+
+**Rolling back:** on the server, put an earlier image (for example `ghcr.io/devwithpranav/echo-discord:sha-1a2b3c4`) in `~/echo-discord/image.env`, then run `docker compose --env-file image.env up -d`.
 
 ## Logging and Error Handling
 
@@ -326,6 +384,7 @@ Unhandled promise rejections and uncaught exceptions are also logged at the proc
 | Command | Description |
 |---|---|
 | `npm start` | Start the bot through the sharding manager. |
+| `npm test` | Run the database tests. SQLite and D1 need `better-sqlite3`; set `TEST_MONGO_URI`, `TEST_MYSQL_URL` or `TEST_POSTGRES_URL` to include those databases. |
 | `npm run setup` | Interactive setup for credentials and the database. |
 | `npm run db:check` | Test the database connection without starting the bot. |
 
@@ -333,8 +392,13 @@ Unhandled promise rejections and uncaught exceptions are also logged at the proc
 
 ```text
 echo-discord/
+├── .github/
+│   ├── workflows/            # ci-cd.yml (pipeline), deploy.yml (SSH deploy)
+│   └── dependabot.yml
 ├── config/
 │   └── database.yml          # Database selection and connection settings
+├── deploy/
+│   └── docker-compose.yml    # Compose file used on the server by CD
 ├── src/
 │   ├── bot/
 │   │   ├── botClientOptions.js   # Discord client: intents, partials
@@ -353,6 +417,7 @@ echo-discord/
 │   ├── bot.js                    # Bot process (one per shard)
 │   ├── logger.js                 # Winston logger
 │   └── shard.js                  # Entry point: sharding manager
+├── test/database/            # Database test suite (npm test)
 ├── .dockerignore
 ├── .env.example              # Template for .env
 ├── Dockerfile                # Production image

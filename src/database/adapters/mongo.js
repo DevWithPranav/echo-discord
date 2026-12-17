@@ -94,9 +94,10 @@ export async function createMongoAdapter({ connection: c, logging, sync }) {
     },
 
     async increment(model, conditions, field, by, extra) {
-      // Pipeline update so a null/missing field counts as 0 (same as SQL's coalesce).
-      const result = await mongoModel(model).updateMany(toFilter(conditions), [
-        { $set: { ...extra, [field]: { $add: [{ $ifNull: [`$${field}`, 0] }, by] } } },
+      // Pipeline update so a null/missing field counts as 0 (same as SQL's coalesce). It goes through
+      // the native driver because mongoose would try to cast the pipeline expressions.
+      const result = await mongoModel(model).collection.updateMany(toFilter(conditions), [
+        { $set: { ...extra, [field]: { $add: [{ $ifNull: ["$" + field, 0] }, by] } } },
       ]);
       return result.matchedCount;
     },
