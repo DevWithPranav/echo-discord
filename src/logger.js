@@ -1,16 +1,10 @@
 import winston from "winston";
-import path from "path";
 import fs from "fs";
 import "winston-daily-rotate-file";
-import dotenv from "dotenv";
+import { botConfig } from "./bot/config.js";
 
-dotenv.config({ quiet: true });
-
-// Setup log directory
-const logDirectory = path.resolve(process.env.LOG_PATH || "logs");
-if (!fs.existsSync(logDirectory)) {
-  fs.mkdirSync(logDirectory, { recursive: true });
-}
+// Everything here comes from `logging` in config/bot.yml.
+const { level, directory, console: toConsole, files, serviceName } = botConfig.logging;
 
 // Define custom levels
 const customLevels = {
@@ -36,10 +30,6 @@ const customLevels = {
 
 winston.addColors(customLevels.colors);
 
-const isProduction = process.env.NODE_ENV === "production";
-const serviceName = process.env.SERVICE_NAME || "echo-service";
-const logLevel = process.env.LOG_LEVEL || (isProduction ? "info" : "debug");
-
 // Format for file logging
 const fileFormat = winston.format.combine(
   winston.format.timestamp({ format: "YYYY-MM-DD HH:mm:ss" }),
@@ -60,44 +50,29 @@ const consoleFormat = winston.format.combine(
   })
 );
 
-// Create logger
-const logger = winston.createLogger({
-  levels: customLevels.levels,
-  level: logLevel,
-  defaultMeta: {
-    service: serviceName,
-    pid: process.pid,
-    env: process.env.NODE_ENV || "development",
-  },
-  transports: [
-    new winston.transports.DailyRotateFile({
-      dirname: logDirectory,
-      filename: "app-%DATE%.log",
-      datePattern: "YYYY-MM-DD",
-      zippedArchive: true,
-      maxSize: "20m",
-      maxFiles: "14d",
-      level: "info",
-      format: fileFormat,
-    }),
-    new winston.transports.DailyRotateFile({
-      dirname: logDirectory,
-      filename: "error-%DATE%.log",
-      datePattern: "YYYY-MM-DD",
-      zippedArchive: true,
-      maxSize: "20m",
-      maxFiles: "14d",
-      level: "error",
-      format: fileFormat,
-    }),
-  ],
-});
+const transports = [];
 
-// Add console output if not in production
-if (!isProduction) {
-  logger.add(
+if (files.enabled) {
+  fs.mkdirSync(directory, { recursive: true });
+
+  const rotatingFile = (filename, fileLevel) =>
+    new winston.transports.DailyRotateFile({
+      dirname: directory,
+      filename,
+      datePattern: "YYYY-MM-DD",
+      zippedArchive: true,
+      maxSize: files.maxSize,
+      maxFiles: `${files.maxDays}d`,
+      level: fileLevel,
+      format: fileFormat,
+    });
+
+  transports.push(rotatingFile("app-%DATE%.log", "info"), rotatingFile("error-%DATE%.log", "error"));
+}
+
+if (toConsole) {
+  transports.push(
     new winston.transports.Console({
-      level: "debug",
       format: winston.format.combine(
         winston.format.timestamp({ format: "HH:mm:ss" }),
         consoleFormat
@@ -105,5 +80,19 @@ if (!isProduction) {
     })
   );
 }
+
+// Both outputs switched off: keep winston quiet instead of warning about missing transports.
+if (transports.length === 0) transports.push(new winston.transports.Console({ silent: true }));
+
+const logger = winston.createLogger({
+  levels: customLevels.levels,
+  level,
+  defaultMeta: {
+    service: serviceName,
+    pid: process.pid,
+    env: process.env.NODE_ENV || "development",
+  },
+  transports,
+});
 
 export default logger;

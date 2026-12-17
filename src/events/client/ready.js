@@ -1,5 +1,6 @@
 import { Events, ActivityType } from 'discord.js';
 import colors from 'colors';
+import { botConfig } from '../../bot/config.js';
 
 export default {
   name: Events.ClientReady,
@@ -8,40 +9,32 @@ export default {
     console.log("🧩System".cyan, ">>".blue, `✅ Bot started on ${client.guilds.cache.size} servers.`.green);
     console.log("Bot".cyan, ">>".blue, `👤 Logged in as ${client.user.tag}`.green);
 
-    const defaultStatuses = [
-      "・🛠️┆Maintenance Mode",
-      "・🚀┆Launching Soon",
-      "・📚┆Learning Mode",
-      "・🔗┆Connected",
-      "・⚡┆High Performance",
-      "・🔧┆Bug Fixes"
-    ];
+    // `presence` in config/bot.yml
+    const { status, activities, interval, order } = botConfig.presence;
+    let next = 0;
 
-    const statusArray = process.env.DISCORD_STATUS
-      ? process.env.DISCORD_STATUS
-          .split(",")
-          .map(s => s.trim())
-          .filter(Boolean)
-      : defaultStatuses;
+    const pickActivity = () => {
+      if (activities.length === 0) return null;
+      if (order === 'sequential') return activities[next++ % activities.length];
+      return activities[Math.floor(Math.random() * activities.length)];
+    };
 
-    const updateStatus = () => {
+    const updatePresence = () => {
       try {
-        const random = statusArray[Math.floor(Math.random() * statusArray.length)];
+        const activity = pickActivity();
         client.user.setPresence({
-          activities: [{ name: random, type: ActivityType.Playing }],
-          status: "online"
+          status,
+          activities: activity ? [{ ...activity, type: ActivityType[activity.type] }] : [],
         });
-
-        console.log("✅Status".cyan, ">>".blue, `🎮 Updated to "${random}"`.green);
+        if (activity) console.log("✅Status".cyan, ">>".blue, `🎮 Updated to "${activity.name}"`.green);
       } catch (err) {
         console.error("❌ Failed to update presence:", err);
       }
     };
 
-    updateStatus(); // Set immediately on ready
+    updatePresence(); // Set immediately on ready
 
-    const interval = parseInt(process.env.STATUS_UPDATE_INTERVAL, 10) || 3600000; // 1 hour fallback
-
-    setInterval(updateStatus, interval);
+    // Only rotate when there is something to rotate to.
+    if (activities.length > 1) setInterval(updatePresence, interval * 1000).unref();
   }
 };

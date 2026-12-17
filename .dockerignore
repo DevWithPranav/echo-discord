@@ -1,0 +1,25 @@
+# Dependencies are installed inside the image
+node_modules
+npm-debug.log*
+
+# Secrets — passed at runtime with env_file, never baked into the image
+.env
+.env.*
+!.env.example
+
+# Runtime data
+logs
+data
+*.sqlite
+*.sqlite-*
+
+# Not needed in the image
+.git
+.gitignore
+.gitattributes
+.vscode
+.claude
+Dockerfile
+.dockerignore
+docker-compose*.yml
+README.md

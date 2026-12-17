@@ -1,0 +1,169 @@
+# ─────────────────────────────────────────────────────────────────
+#  Bot configuration
+#  Every setting is optional: leave one out and its default (shown here) is used.
+#  "${NAME}" is read from .env. "${NAME:-fallback}" uses the fallback when NAME is not set.
+#  Restart the bot after changing this file.
+# ─────────────────────────────────────────────────────────────────
+
+client:
+  # Gateway intents: which events Discord sends to your bot.
+  # Use the discord.js GatewayIntentBits names, e.g. GuildMessages, GuildVoiceStates.
+  # "Guilds" is all the framework needs for slash commands, buttons, select menus and modals.
+  intents:
+    - Guilds
+    # Privileged intents. Enable them first in the Developer Portal
+    # (your app → Bot → Privileged Gateway Intents), or the bot can't log in.
+    # - GuildMembers     # member join/leave/update events and the full member list
+    # - GuildPresences   # online status and activities
+    # - MessageContent   # the text of messages (needed for prefix commands)
+
+  # Partials let the bot receive events for data that isn't cached.
+  # Use the discord.js Partials names, e.g. Channel (needed for DMs), Message, Reaction.
+  partials: []
+
+  # Who the bot is allowed to ping in the messages it sends: users, roles, everyone.
+  # Keeping "everyone" and "roles" out stops user input from triggering mass pings.
+  allowedMentions:
+    parse: [users]
+    repliedUser: true     # ping the author of a message the bot replies to
+
+  # Maximum number of items kept in memory per cache, to limit RAM use on big bots.
+  # Use discord.js cache manager names. Unset managers keep the discord.js defaults
+  # (MessageManager: 200, all others unlimited).
+  cacheLimits: {}
+    # MessageManager: 50
+    # ReactionManager: 0
+
+presence:
+  # online | idle | dnd | invisible
+  status: online
+
+  # What the bot shows under its name. With more than one, it rotates every `interval`.
+  # type: Playing | Listening | Watching | Competing | Streaming | Custom (default)
+  # A plain line (- "text") is a custom status. Streaming needs a Twitch or YouTube url.
+  activities: []
+    # - "Built with Echo Discord"
+    # - { type: Watching, name: "for /help" }
+    # - { type: Streaming, name: "Live coding", url: "https://twitch.tv/yourchannel" }
+
+  interval: 3600          # seconds between changes (minimum 15)
+  order: random           # random | sequential
+
+commands:
+  # Where slash commands are registered:
+  #   global: in every server the bot is in (use this in production)
+  #   guild:  only in the servers listed below, where updates appear instantly
+  #           (use this while developing)
+  # Switching from global to guild leaves the old global commands in place; remove them with:
+  #   npm run commands:deploy -- --clear-global
+  scope: global
+  guildIds:
+    - "${DEV_GUILD_ID}"
+
+  # Register commands at startup when they changed since the last registration.
+  # Turn off to register only by hand with: npm run commands:deploy
+  autoDeploy: true
+
+  # Seconds a user must wait between uses of the same command, for commands that
+  # don't set their own `cooldown`. 0 = no cooldown.
+  defaultCooldown: 0
+
+# Users allowed to run commands and components marked `ownerOnly: true`.
+# Empty = the application's owner (or its team members) from the Developer Portal.
+# One entry may hold several comma-separated IDs, as in BOT_OWNER_IDS.
+ownerIds:
+  - "${BOT_OWNER_IDS}"
+
+errors:
+  # Link shown as a button when a command fails. Leave empty for no button.
+  supportUrl: ""
+  ephemeral: true         # only the user who ran the command sees the error
+  color: Red              # embed color: a name (Red, Orange, Blurple, ...) or hex ("#ed4245")
+  codeLength: 10          # length of the error code users can quote to you
+
+# Texts users see. {placeholders} are filled in when the message is sent.
+# {command} is "`/name`" for slash commands, "`Name`" for context menus and "this button" (etc.) for components.
+messages:
+  commandNotFound: "🚫 Command `{command}` not found."
+  componentNotFound: "🔍 {type} `{id}` not found."                  # {type} = button / select menu / modal
+  botMissingPermissions: "❗ I'm missing these permissions here: `{permissions}`."
+  userMissingPermissions: "🔒 You need these permissions to use {command}: `{permissions}`."
+  cooldown: "⏳ You can use {command} again {retry}."               # {retry} = a live countdown, {seconds}
+  guildOnly: "🏠 {command} only works in a server."
+  ownerOnly: "⛔ {command} is only for the bot's owners."
+  error:
+    title: "❗ Command Failed"
+    description: "There was an error executing this command."
+    codeLabel: "🧾 Error Code"
+    helpLabel: "📩 What to do?"
+    help: "Share this code with the bot's developers."
+    helpWithSupport: "Contact support using the button below and share this code."
+    supportButton: "🛠️ Support"
+
+logging:
+  # error | warn | info | http | verbose | debug | silly
+  # auto = debug, or info when NODE_ENV=production
+  level: "${LOG_LEVEL:-auto}"
+  directory: "${LOG_PATH:-logs}"
+  console: auto           # print logs to the terminal. auto = everywhere except NODE_ENV=production
+  serviceName: "${SERVICE_NAME:-echo-bot}"   # added to every log entry
+  files:
+    enabled: true         # app-YYYY-MM-DD.log and error-YYYY-MM-DD.log in `directory`
+    maxSize: 20m          # start a new file after this size (k, m or g)
+    maxDays: 14           # delete files older than this
+  # Discord channels the bot posts to. Leave empty to turn off.
+  channels:
+    errors: "${BOT_ERROR_LOG_CHANNEL}"       # error reports with stack traces
+    database: "${DB_LOG_CHANNEL_ID}"         # database status at startup
+
+sharding:
+  # Run each shard in its own process (src/shard.js). Turn off to run one process;
+  # fine until about 2,500 servers, when Discord requires sharding.
+  enabled: true
+  totalShards: auto       # auto (Discord's recommendation) or a number
+  respawn: true           # restart a shard whose process exits
+  spawnDelay: 5.5         # seconds between starting shards
+  spawnTimeout: 30        # seconds a shard may take to become ready (-1 = wait forever)
+
+translations:
+  # Put one YAML file per language in src/locales/ (e.g. de.yml, es-ES.yml); create one with
+  # npm run make:locale de. Users get texts in their Discord language, falling back to this one.
+  defaultLocale: en-US
+  # Also try the server's language (set by community servers) before falling back.
+  useServerLocale: false
+
+tasks:
+  # Run the scheduled tasks in src/tasks/ (see npm run make:task).
+  enabled: true
+  # Time zone for cron schedules, e.g. Europe/Berlin. Empty = the server's time zone.
+  timezone: ""
+
+health:
+  # An HTTP endpoint reporting whether the bot is connected to Discord, used by the
+  # Docker health check. 127.0.0.1 keeps it private to the machine or container.
+  enabled: true
+  host: 127.0.0.1
+  port: "${HEALTH_PORT:-8080}"
+  path: /health
+
+# Folders the framework loads code from, relative to the project folder.
+# The Docker image only contains config/ and src/, so keep these inside src/.
+paths:
+  commands: src/commands
+  events: src/events
+  components: src/components
+  handlers: src/handlers
+  models: src/database/models
+  locales: src/locales
+  tasks: src/tasks
+
+# Overrides for `npm run start:dev` only, applied on top of the settings above.
+# Any setting from this file can go here; groups are merged, everything else is replaced.
+development:
+  commands:
+    # Register commands in your test server (DEV_GUILD_ID) so changes appear instantly.
+    # Without DEV_GUILD_ID the bot warns and registers them globally instead.
+    scope: guild
+  logging:
+    level: debug
+    console: true

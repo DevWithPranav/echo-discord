@@ -18,3 +18,9 @@ data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# Left behind only if the generator tests crash
+test/.generated-*/
+
+# Built npm package (npm run create:build)
+dist/

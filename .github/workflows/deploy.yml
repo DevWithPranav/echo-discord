@@ -1,0 +1,150 @@
+name: Deploy
+
+# Reusable: deploys an image to a server over SSH with docker compose.
+# Called by ci-cd.yml. Settings come from the GitHub environment (Settings → Environments):
+#   secrets: SSH_HOST, SSH_USER, SSH_PRIVATE_KEY, SSH_KNOWN_HOSTS, SSH_PORT (optional)
+#   variables: DEPLOY_PATH (optional, default "echo-discord", relative to the SSH user's home)
+# The server needs Docker, and a .env file in DEPLOY_PATH (it is never sent by CI).
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment to deploy to (dev-server, staging or production)
+        required: true
+        type: string
+      image:
+        description: Image reference to run, pinned by digest (ghcr.io/owner/repo@sha256:…)
+        required: true
+        type: string
+    outputs:
+      deployed:
+        description: '"true" when the bot was deployed and reported healthy; "false" when deploys are not set up'
+        value: ${{ jobs.deploy.outputs.deployed }}
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    outputs:
+      deployed: ${{ steps.done.outputs.deployed || 'false' }}
+    env:
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'echo-discord' }}
+    steps:
+      - name: Check deploy settings
+        id: settings
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE: ${{ inputs.image }}
+        run: |
+          # Both values end up inside remote shell commands, so only allow safe characters.
+          if ! [[ "$DEPLOY_PATH" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error title=Invalid DEPLOY_PATH::DEPLOY_PATH may only contain letters, numbers, . _ / and -"
+            exit 1
+          fi
+          if ! [[ "$IMAGE" =~ ^[a-z0-9./_-]+@sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error title=Invalid image::Expected an image pinned by digest (registry/name@sha256:…), got: $IMAGE"
+            exit 1
+          fi
+          missing=""
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning title=Deploy skipped::Add these secrets to the '${ENVIRONMENT}' environment to enable deploys:${missing}"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.settings.outputs.ready == 'true'
+
+      - name: Set up SSH
+        if: steps.settings.outputs.ready == 'true'
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host deploy-target
+            HostName ${SSH_HOST}
+            User ${SSH_USER}
+            Port ${SSH_PORT:-22}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 20
+          EOF
+
+      - name: Deploy ${{ inputs.image }}
+        if: steps.settings.outputs.ready == 'true'
+        env:
+          IMAGE: ${{ inputs.image }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ssh deploy-target "mkdir -p '${DEPLOY_PATH}'"
+          if ! ssh deploy-target "test -f '${DEPLOY_PATH}/.env'"; then
+            echo "::error title=Missing .env::Create ${DEPLOY_PATH}/.env on the server (copy .env.example and fill it in)."
+            exit 1
+          fi
+          scp deploy/docker-compose.yml "deploy-target:${DEPLOY_PATH}/docker-compose.yml"
+
+          # Short-lived registry login: the workflow token expires when this job ends.
+          printf '%s' "$REGISTRY_TOKEN" | ssh deploy-target "docker login ghcr.io -u '${REGISTRY_USER}' --password-stdin"
+          ssh deploy-target "cd '${DEPLOY_PATH}' \
+            && printf 'BOT_IMAGE=%s\n' '${IMAGE}' > image.env \
+            && docker compose --env-file image.env pull \
+            && docker compose --env-file image.env up -d --remove-orphans"
+          ssh deploy-target "docker logout ghcr.io >/dev/null; docker image prune -f >/dev/null"
+
+      - name: Verify the bot is connected to Discord
+        if: steps.settings.outputs.ready == 'true'
+        run: |
+          set -uo pipefail
+          # Waits for the image's HEALTHCHECK (all shards connected), up to 4 minutes.
+          state=""
+          for _ in $(seq 1 24); do
+            sleep 10
+            container=$(ssh deploy-target "cd '${DEPLOY_PATH}' && docker compose --env-file image.env ps -q bot" || true)
+            if [ -z "$container" ]; then state="not running"; continue; fi
+            state=$(ssh deploy-target "docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $container" || echo "unknown")
+            echo "Bot: $state"
+            case "$state" in
+              healthy) echo "Bot is connected to Discord."; exit 0 ;;
+              unhealthy|exited|dead) break ;;
+            esac
+          done
+          echo "::error title=Bot not healthy::The bot is '$state' after deploy. Recent logs:"
+          ssh deploy-target "cd '${DEPLOY_PATH}' && docker compose --env-file image.env logs --tail 50 bot" || true
+          exit 1
+
+      - name: Mark as deployed
+        id: done
+        if: steps.settings.outputs.ready == 'true'
+        run: echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Clean up SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
