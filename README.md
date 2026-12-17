@@ -654,7 +654,7 @@ GitHub Actions (`.github/workflows/ci-cd.yml`) runs on every pull request and on
 | `dev` (default) | Checks, tests and a Docker build. Nothing is published. |
 | `dev-server` | The above, then publishes the `:dev-server` image and deploys it to the **dev-server** environment. |
 | `staging` | The above, then publishes the `:staging` image and deploys it to the **staging** environment. |
-| `production` | The above, then publishes the `:production` image and deploys it to the **production** environment after a manual approval. If the deploy succeeds and the `version` in `package.json` has no release yet, it publishes `:X.Y.Z`, `:X.Y` and `:latest`, publishes `create-echo-discord@X.Y.Z` to npm, then creates the `release-vX.Y.Z` branch and the GitHub Release `vX.Y.Z`. |
+| `production` | The above, then publishes the `:production` image and deploys it to the **production** environment after a manual approval. If the deploy succeeds and the `version` in `package.json` has no release yet, it publishes `:X.Y.Z`, `:X.Y` and `:latest`, publishes `create-echo-discord@X.Y.Z` to npm, then creates the `release-vX.Y.Z` branch and, from it, the GitHub Release `vX.Y.Z` (marked as the latest release). |
 | `LTS` | The above checks, then publishes the `:lts` image. |
 | Pull requests | Checks, tests and a Docker build. Nothing is published. |
 
