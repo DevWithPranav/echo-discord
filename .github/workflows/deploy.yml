@@ -10,13 +10,17 @@ on:
   workflow_call:
     inputs:
       environment:
-        description: GitHub environment to deploy to (dev-server or production)
+        description: GitHub environment to deploy to (dev-server, staging or production)
         required: true
         type: string
       image:
         description: Image reference to run, pinned by digest (ghcr.io/owner/repo@sha256:…)
         required: true
         type: string
+    outputs:
+      deployed:
+        description: '"true" when the bot was deployed and reported healthy; "false" when deploys are not set up'
+        value: ${{ jobs.deploy.outputs.deployed }}
 
 permissions:
   contents: read
@@ -30,6 +34,8 @@ jobs:
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
+    outputs:
+      deployed: ${{ steps.done.outputs.deployed || 'false' }}
     env:
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'echo-discord' }}
     steps:
@@ -133,6 +139,11 @@ jobs:
           echo "::error title=Bot not healthy::The bot is '$state' after deploy. Recent logs:"
           ssh deploy-target "cd '${DEPLOY_PATH}' && docker compose --env-file image.env logs --tail 50 bot" || true
           exit 1
+
+      - name: Mark as deployed
+        id: done
+        if: steps.settings.outputs.ready == 'true'
+        run: echo "deployed=true" >> "$GITHUB_OUTPUT"
 
       - name: Clean up SSH key
         if: always()

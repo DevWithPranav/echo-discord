@@ -64,7 +64,16 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
 
 ## Quick Start
 
-**1. Clone the repository and install dependencies.**
+**1. Create a project.**
+
+```bash
+npm create echo-discord@latest my-bot
+cd my-bot
+```
+
+This copies the framework into `my-bot`, installs its dependencies and runs `git init`. Add `--no-install` or `--no-git` to skip those steps, or `--yes` to accept the defaults. `pnpm create echo-discord`, `yarn create echo-discord` and `bun create echo-discord` work too.
+
+To work on the framework itself instead, clone the repository and run `npm install`:
 
 ```bash
 git clone https://github.com/DevWithPranav/echo-discord.git
@@ -638,16 +647,20 @@ docker run -d --name echo-discord --env-file .env \
 
 ## CI/CD
 
-GitHub Actions (`.github/workflows/ci-cd.yml`) runs on every push to the branches below and on every pull request.
+GitHub Actions (`.github/workflows/ci-cd.yml`) runs on every pull request and on every push to the branches below. Code only reaches these branches through pull requests (see [Contributing](#contributing)).
 
 | Branch | What happens |
 |---|---|
 | `dev` (default) | Checks, tests and a Docker build. Nothing is published. |
 | `dev-server` | The above, then publishes the `:dev-server` image and deploys it to the **dev-server** environment. |
-| `production` | The above, then publishes the `:production` image and deploys it to the **production** environment after a manual approval. |
-| `release` | The above, then publishes `:X.Y.Z`, `:X.Y` and `:latest` and creates the GitHub Release `vX.Y.Z` from the `version` in `package.json`. |
-| `lts` | The above, then publishes the `:lts` image. |
+| `staging` | The above, then publishes the `:staging` image and deploys it to the **staging** environment. |
+| `production` | The above, then publishes the `:production` image and deploys it to the **production** environment after a manual approval. If the deploy succeeds and the `version` in `package.json` has no release yet, it publishes `:X.Y.Z`, `:X.Y` and `:latest`, publishes `create-echo-discord@X.Y.Z` to npm, then creates the `release-vX.Y.Z` branch and the GitHub Release `vX.Y.Z`. |
+| `LTS` | The above checks, then publishes the `:lts` image. |
 | Pull requests | Checks, tests and a Docker build. Nothing is published. |
+
+`.github/workflows/pr-policy.yml` adds the **PR policy** check to every pull request. It fails when a pull request skips a step of the promotion order, or when an `LTS` pull request and the `LTS` label don't go together.
+
+**To release a new version:** raise `version` in `package.json` on `dev`, then promote it through `dev-server` and `staging` to `production`. A version that already has a `release-v` branch is deployed but not released again.
 
 Deploys wait up to 4 minutes for the bot to report `healthy` (every shard connected to Discord) and fail with its recent logs if it doesn't.
 
@@ -655,12 +668,9 @@ Deploys wait up to 4 minutes for the bot to report `healthy` (every shard connec
 
 Images are published to the GitHub Container Registry as `ghcr.io/devwithpranav/echo-discord`, and every image is also tagged `sha-<commit>`. Dependabot opens weekly pull requests against `dev` for npm packages, GitHub Actions and the Docker base image.
 
-> [!NOTE]
-> To publish a new release, bump `version` in `package.json` and push to `release`. If that version has already been released, the image is still built and tested, but no new release is created.
-
 ### Setting up deployment
 
-Deploys run `docker compose` on your server over SSH, using `deploy/docker-compose.yml` and the image pinned by its digest. Until an environment's secrets are added, its deploy step is skipped with a warning.
+Deploys run `docker compose` on your server over SSH, using `deploy/docker-compose.yml` and the image pinned by its digest. Until an environment's secrets are added, its deploy step is skipped with a warning. A skipped production deploy also skips the npm publish and the release.
 
 **1. Prepare the server** (once per environment):
 
@@ -670,7 +680,7 @@ mkdir -p ~/echo-discord
 nano ~/echo-discord/.env     # same format as .env.example
 ```
 
-The `.env` file stays on the server; CI never sends it. Use a **separate Discord bot token** for `dev-server`, so the test bot and the live bot don't answer the same commands.
+The `.env` file stays on the server; CI never sends it. Use a **separate Discord bot token** for `dev-server` and `staging`, so the test bot and the live bot don't answer the same commands.
 
 **2. Create a deploy key** on your computer, and allow it on the server:
 
@@ -680,7 +690,7 @@ ssh-copy-id -i echo-deploy.pub <user>@<server>
 ssh-keyscan -H <server>          # output goes in SSH_KNOWN_HOSTS
 ```
 
-**3. Add the settings** in GitHub under **Settings → Environments → `dev-server` / `production`**:
+**3. Add the settings** in GitHub under **Settings → Environments → `dev-server` / `staging` / `production`**:
 
 | Name | Type | Value |
 |---|---|---|
@@ -692,6 +702,15 @@ ssh-keyscan -H <server>          # output goes in SSH_KNOWN_HOSTS
 | `DEPLOY_PATH` | Variable (optional) | Folder in the user's home, defaults to `echo-discord` |
 
 Each environment only accepts deploys from its own branch, and `production` requires your approval before a deploy starts.
+
+### Publishing to npm
+
+The `create-echo-discord` package is built by `npm run create:build` into `dist/create-echo-discord`, and published from CI with [trusted publishing](https://docs.npmjs.com/trusted-publishers), so no npm token is stored in GitHub.
+
+1. On npmjs.com, open **create-echo-discord → Settings → Trusted Publisher** and add GitHub Actions with the owner `DevWithPranav`, the repository `echo-discord` and the workflow `ci-cd.yml`.
+2. In GitHub, add the repository variable `NPM_PUBLISH` with the value `true` (**Settings → Secrets and variables → Actions → Variables**).
+
+Until `NPM_PUBLISH` is `true`, the npm step is skipped with a warning, and no release branch or GitHub Release is created.
 
 **Rolling back:** on the server, put an earlier image (for example `ghcr.io/devwithpranav/echo-discord:sha-1a2b3c4`) in `~/echo-discord/image.env`, then run `docker compose --env-file image.env up -d`.
 
@@ -784,15 +803,34 @@ The `logs/` and `data/` (SQLite) directories are created at runtime and ignored 
 
 ## Contributing
 
-Contributions are welcome.
+Contributions are welcome. For large changes, open an issue first so the approach can be discussed before you put time into it.
 
-1. Fork the repository.
-2. Create a branch for your change: `git checkout -b feature/my-feature`
-3. Commit your changes with a clear message.
-4. Push the branch to your fork: `git push origin feature/my-feature`
-5. Open a pull request that describes what you changed and why.
+### Branches
 
-For large changes, open an issue first so the approach can be discussed before you put time into it.
+| Branch | Purpose |
+|---|---|
+| `dev` | Default branch. All new work is merged here. |
+| `dev-server` | Running on the development server. |
+| `staging` | Release candidate, tested before production. |
+| `production` | Live version. |
+| `release-vX.Y.Z` | Created automatically for each version published to npm. Read-only. |
+| `LTS` | Long-term support fixes. |
+
+No one pushes to these branches directly; every change arrives through a pull request, and the checks must pass before it can be merged.
+
+### Making a change
+
+1. Create a branch from `dev`: `git checkout -b feat/my-feature dev` (use `fix/` for bug fixes and `patch/` for small corrections). Contributors outside the project fork the repository first.
+2. Commit your changes with a clear message and push the branch.
+3. Open a pull request into `dev` that describes what you changed and why.
+
+### Promoting a release
+
+Maintainers move code forward one step at a time, each through a pull request: `dev` → `dev-server` → `staging` → `production`. Use a merge commit (not squash) for these pull requests, so the branches keep the same history. The release branch and npm package are created by CI after the production deploy.
+
+### LTS fixes
+
+Open a pull request into `LTS` and add the `LTS` label. A pull request into `LTS` without the label, or with the label but another target, fails the **PR policy** check.
 
 ## Reporting Issues
 

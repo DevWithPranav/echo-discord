@@ -21,3 +21,6 @@ data/
 
 # Left behind only if the generator tests crash
 test/.generated-*/
+
+# Built npm package (npm run create:build)
+dist/

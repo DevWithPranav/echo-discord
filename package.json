@@ -1,6 +1,6 @@
 {
   "name": "echo-discord",
-  "version": "2.1.1",
+  "version": "2.6.0",
   "main": "src/shard.js",
   "type": "module",
   "scripts": {
@@ -18,7 +18,8 @@
     "make:subcommand": "node ./src/generators/make.js subcommand",
     "make:locale": "node ./src/generators/make.js locale",
     "health": "node ./src/healthcheck.js",
-    "make:task": "node ./src/generators/make.js task"
+    "make:task": "node ./src/generators/make.js task",
+    "create:build": "node ./create/build.js"
   },
   "author": "DevWithPranav",
   "license": "MIT",

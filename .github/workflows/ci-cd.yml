@@ -1,15 +1,17 @@
 name: CI/CD
 
-# dev         → checks + tests + Docker build
-# dev-server  → … + publish image :dev-server → deploy to the dev server
-# production  → … + publish image :production → approval → deploy to production
-# release     → … + publish image :X.Y.Z / :X.Y / :latest → GitHub Release vX.Y.Z
-# lts         → … + publish image :lts
-# pull requests → checks + tests + Docker build (nothing is published)
+# Code only reaches these branches through pull requests (see pr-policy.yml):
+#   dev         → checks + tests + Docker build
+#   dev-server  → … + image :dev-server → deploy to the dev server
+#   staging     → … + image :staging → deploy to staging
+#   production  → … + image :production (+ :X.Y.Z, :X.Y, :latest for a new version) → approval
+#                 → deploy → npm publish (create-echo-discord) → branch release-vX.Y.Z + GitHub Release
+#   LTS         → … + image :lts
+#   pull requests → checks + tests + Docker build (nothing is published)
 
 on:
   push:
-    branches: [dev, dev-server, production, release, lts]
+    branches: [dev, dev-server, staging, production, LTS]
   pull_request:
   workflow_dispatch:
 
@@ -40,7 +42,7 @@ jobs:
       - run: npm ci
 
       - name: Syntax check
-        run: find src test -name '*.js' -print0 | xargs -0 -n1 node --check
+        run: find src test create -name '*.js' -print0 | xargs -0 -n1 node --check
 
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
@@ -110,6 +112,7 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
       version: ${{ steps.info.outputs.version }}
       release: ${{ steps.info.outputs.release }}
+      environment: ${{ steps.info.outputs.environment }}
     steps:
       - uses: actions/checkout@v7
 
@@ -120,14 +123,17 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           publish=false
           release=false
+          environment=""
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             case "$GITHUB_REF_NAME" in
-              dev-server|production|release|lts) publish=true ;;
+              dev-server|staging|production) publish=true; environment="$GITHUB_REF_NAME" ;;
+              LTS) publish=true ;;
             esac
           fi
-          if [ "$publish" = "true" ] && [ "$GITHUB_REF_NAME" = "release" ]; then
-            if git ls-remote --exit-code --tags origin "refs/tags/v${version}" > /dev/null; then
-              echo "::warning title=Version already released::v${version} already exists. Bump \"version\" in package.json to publish a new release."
+          # A production push releases a new version once: release-vX.Y.Z is created only after it is published.
+          if [ "$GITHUB_REF_NAME" = "production" ] && [ "$publish" = "true" ]; then
+            if git ls-remote --exit-code --heads origin "refs/heads/release-v${version}" > /dev/null; then
+              echo "::warning title=Version already released::release-v${version} already exists. Bump \"version\" in package.json to release a new version."
             else
               release=true
             fi
@@ -138,6 +144,7 @@ jobs:
             echo "minor=${version%.*}"
             echo "publish=${publish}"
             echo "release=${release}"
+            echo "environment=${environment}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Image tags
@@ -147,7 +154,8 @@ jobs:
           images: ${{ steps.info.outputs.image }}
           flavor: latest=false
           tags: |
-            type=ref,event=branch
+            type=ref,event=branch,enable=${{ github.ref_name != 'LTS' }}
+            type=raw,value=lts,enable=${{ github.event_name == 'push' && github.ref_name == 'LTS' }}
             type=ref,event=pr
             type=sha,prefix=sha-
             type=raw,value=${{ steps.info.outputs.version }},enable=${{ steps.info.outputs.release }}
@@ -175,49 +183,80 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  release:
-    name: GitHub Release
+  deploy:
+    name: Deploy (${{ needs.image.outputs.environment }})
     needs: image
-    if: needs.image.outputs.release == 'true'
+    if: needs.image.outputs.environment != ''
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ needs.image.outputs.environment }}
+      image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
+    secrets: inherit
+
+  npm:
+    name: Publish to npm
+    needs: [image, deploy]
+    # Only after production really deployed (not skipped for missing secrets) a new version.
+    if: needs.image.outputs.environment == 'production' && needs.image.outputs.release == 'true' && needs.deploy.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (no npm token stored on GitHub) and provenance
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+    env:
+      VERSION: ${{ needs.image.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Build create-echo-discord
+        run: node create/build.js
+
+      - name: Publish create-echo-discord@${{ needs.image.outputs.version }}
+        id: publish
+        env:
+          ENABLED: ${{ vars.NPM_PUBLISH }}
+        working-directory: dist/create-echo-discord
+        run: |
+          if [ "$ENABLED" != "true" ]; then
+            echo "::warning title=npm publishing is off::Set up trusted publishing for create-echo-discord on npmjs.com, then set the repository variable NPM_PUBLISH=true. No release branch is created until a version is published."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if npm view "create-echo-discord@${VERSION}" version > /dev/null 2>&1; then
+            echo "create-echo-discord@${VERSION} is already on npm."
+          else
+            npm publish --provenance --access public
+          fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Release branch
+    needs: [image, npm]
+    if: needs.npm.outputs.published == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Create release v${{ needs.image.outputs.version }}
+      - name: Create release-v${{ needs.image.outputs.version }} and the GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.image.outputs.version }}
           IMAGE: ${{ needs.image.outputs.image }}
         run: |
+          # The release branch points at exactly what was deployed and published.
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/heads/release-v${VERSION}" -f "sha=${GITHUB_SHA}" > /dev/null
           gh release create "v${VERSION}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "v${VERSION}" \
             --generate-notes \
-            --notes "Docker image: \`${IMAGE}:${VERSION}\`"
-
-  deploy-dev-server:
-    name: Deploy (dev server)
-    needs: image
-    if: github.event_name == 'push' && github.ref_name == 'dev-server'
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/deploy.yml
-    with:
-      environment: dev-server
-      image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
-    secrets: inherit
-
-  deploy-production:
-    name: Deploy (production)
-    needs: image
-    if: github.event_name == 'push' && github.ref_name == 'production'
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/deploy.yml
-    with:
-      environment: production
-      image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
-    secrets: inherit
+            --notes "Install: \`npm create echo-discord@${VERSION}\` · Docker image: \`${IMAGE}:${VERSION}\` · Branch: \`release-v${VERSION}\`"
