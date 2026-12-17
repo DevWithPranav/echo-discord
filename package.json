@@ -1,7 +1,7 @@
 {
   "name": "echo-discord",
   "version": "2.1.1",
-  "main": "src/index.js",
+  "main": "src/shard.js",
   "type": "module",
   "scripts": {
     "start": "node ./src/shard.js",
@@ -11,7 +11,7 @@
   },
   "author": "DevWithPranav",
   "license": "MIT",
-  "description": "A CLI to create and manage Discord bots using a pre-configured template.",
+  "description": "A modular, production-ready Discord bot template built on discord.js v14, with sharding, multi-database support and structured logging.",
   "dependencies": {
     "@inquirer/prompts": "^10.0.1",
     "colors": "^1.4.0",

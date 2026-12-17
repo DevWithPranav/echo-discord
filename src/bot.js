@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import dotenv from 'dotenv';
 import { Events } from 'discord.js';
 import client from './bot/botClientOptions.js';
@@ -8,6 +9,8 @@ import loadComponents from './handlers/loaders/loadComponents.js';
 import { connectDatabase, db } from './database/index.js'; // 🗄️ Database (config/database.yml)
 
 dotenv.config({ quiet: true });
+
+const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 const gracefulShutdown = async (signal) => {
     logger.info(`System >> ${signal} received. Initiating graceful shutdown...`);
@@ -43,9 +46,7 @@ const startBot = async () => {
     try {
         console.log('\n\u001b[0m');
         console.log('🧩 System'.cyan, '>>'.blue, 'BOT Starting up...'.green);
-        console.log('© Echo PVT | 2024 - 2025'.red);
-        console.log('All rights reserved'.red);
-        console.log('🧩 System'.cyan, '>>'.blue, 'VERSION 1.01.00'.red, 'Loaded'.green);
+        console.log('🧩 System'.cyan, '>>'.blue, `Echo Discord v${version}`.cyan, '(MIT License)'.grey);
         console.log(`\u001b[0m`);
 
         // 🗄️ Connect to the database first (driver chosen in config/database.yml)

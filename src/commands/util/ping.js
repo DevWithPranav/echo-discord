@@ -3,22 +3,18 @@ import { SlashCommandBuilder } from 'discord.js';
 export default {
   data: new SlashCommandBuilder()
     .setName('ping')
-    .setDescription('Replies with Pong!'),
+    .setDescription('Replies with Pong! and the bot latency.'),
 
+  // Errors thrown here are caught in interactionCreate and sent to the central error handler.
   async execute(client, interaction) {
-    try {
-      await interaction.deferReply({ ephemeral: true });
+    const start = Date.now();
+    await interaction.deferReply();
 
-      // Simulate error for testing purposes
-      throw new Error('Simulated error for testing');
+    const roundTrip = Date.now() - start;
+    const websocket = Math.round(client.ws.ping);
 
-      // Uncomment the line below if you want the real "Pong!" reply
-      // await interaction.editReply({ content: '🏓 Pong!' });
-    } catch (error) {
-      console.error(`❌ Error in /ping:`, error);
-
-      const errorHandler = await import('../../events/client/errCreate.js');
-      await errorHandler.default.execute(client, error, 'ping', interaction);
-    }
+    await interaction.editReply(
+      `🏓 Pong! Round trip: **${roundTrip} ms** · WebSocket: **${websocket >= 0 ? `${websocket} ms` : 'n/a'}**`
+    );
   },
 };
