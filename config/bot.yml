@@ -64,6 +64,16 @@ commands:
   # Turn off to register only by hand with: npm run commands:deploy
   autoDeploy: true
 
+  # Seconds a user must wait between uses of the same command, for commands that
+  # don't set their own `cooldown`. 0 = no cooldown.
+  defaultCooldown: 0
+
+# Users allowed to run commands and components marked `ownerOnly: true`.
+# Empty = the application's owner (or its team members) from the Developer Portal.
+# One entry may hold several comma-separated IDs, as in BOT_OWNER_IDS.
+ownerIds:
+  - "${BOT_OWNER_IDS}"
+
 errors:
   # Link shown as a button when a command fails. Leave empty for no button.
   supportUrl: ""
@@ -72,10 +82,15 @@ errors:
   codeLength: 10          # length of the error code users can quote to you
 
 # Texts users see. {placeholders} are filled in when the message is sent.
+# {command} is "`/name`" for slash commands, "`Name`" for context menus and "this button" (etc.) for components.
 messages:
-  commandNotFound: "🚫 Command `{command}` not found."              # {command}
-  componentNotFound: "🔍 {type} `{id}` not found."                  # {type} = button / select menu / modal, {id}
-  missingPermissions: "❗ Missing permissions: `{permissions}`."    # the bot's missing permissions
+  commandNotFound: "🚫 Command `{command}` not found."
+  componentNotFound: "🔍 {type} `{id}` not found."                  # {type} = button / select menu / modal
+  botMissingPermissions: "❗ I'm missing these permissions here: `{permissions}`."
+  userMissingPermissions: "🔒 You need these permissions to use {command}: `{permissions}`."
+  cooldown: "⏳ You can use {command} again {retry}."               # {retry} = a live countdown, {seconds}
+  guildOnly: "🏠 {command} only works in a server."
+  ownerOnly: "⛔ {command} is only for the bot's owners."
   error:
     title: "❗ Command Failed"
     description: "There was an error executing this command."

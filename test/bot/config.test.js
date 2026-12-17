@@ -38,7 +38,7 @@ describe("config/bot.yml", () => {
   it("ships with framework-friendly defaults", () => {
     const config = withEnv(
       { NODE_ENV: undefined, LOG_LEVEL: undefined, LOG_PATH: undefined, SERVICE_NAME: undefined, DEV_GUILD_ID: undefined,
-        BOT_ERROR_LOG_CHANNEL: undefined, DB_LOG_CHANNEL_ID: undefined },
+        BOT_ERROR_LOG_CHANNEL: undefined, DB_LOG_CHANNEL_ID: undefined, BOT_OWNER_IDS: undefined },
       () => {
         // The shipped file and a missing file must mean the same thing.
         const { path: shippedPath, ...shipped } = loadBotConfig(DEFAULT_BOT_CONFIG_PATH);
@@ -52,7 +52,8 @@ describe("config/bot.yml", () => {
     assert.deepEqual(config.client.partials, []);
     assert.deepEqual(config.client.allowedMentions, { parse: ["users"], repliedUser: true });
     assert.deepEqual(config.presence, { status: "online", activities: [], interval: 3600, order: "random" });
-    assert.deepEqual(config.commands, { scope: "global", guildIds: [], autoDeploy: true });
+    assert.deepEqual(config.commands, { scope: "global", guildIds: [], autoDeploy: true, defaultCooldown: 0 });
+    assert.deepEqual(config.ownerIds, []);
     assert.equal(config.errors.supportUrl, "");
     assert.equal(config.errors.ephemeral, true);
     assert.deepEqual(config.messages, DEFAULT_MESSAGES);
@@ -117,6 +118,16 @@ describe("config/bot.yml", () => {
     assert.throws(() => load("commands:\n  scope: guild\n  guildIds: ['123']\n"), /server IDs/);
     assert.throws(() => load("commands:\n  autoDeploy: maybe\n"), /true or false/);
     assert.equal(load("commands:\n  autoDeploy: 'false'\n").commands.autoDeploy, false);
+    assert.equal(load("commands:\n  defaultCooldown: 2.5\n").commands.defaultCooldown, 2.5);
+    assert.throws(() => load("commands:\n  defaultCooldown: -1\n"), /defaultCooldown/);
+  });
+
+  it("reads owner IDs, including several comma-separated ones from .env", () => {
+    const file = write('ownerIds:\n  - "${TEST_OWNERS}"\n  - "300000000000000003"\n');
+    withEnv({ TEST_OWNERS: "100000000000000001, 200000000000000002,100000000000000001" }, () => {
+      assert.deepEqual(loadBotConfig(file).ownerIds, ["100000000000000001", "200000000000000002", "300000000000000003"]);
+    });
+    assert.throws(() => load("ownerIds: [me]\n"), /ownerIds must be user IDs/);
   });
 
   it("reads guild IDs from .env placeholders and ignores unset ones", () => {

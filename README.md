@@ -17,6 +17,9 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
   - [Bot settings](#bot-settings)
 - [Usage](#usage)
   - [Slash Commands](#slash-commands)
+  - [Command rules](#command-rules)
+  - [Autocomplete](#autocomplete)
+  - [Context menu commands](#context-menu-commands)
   - [Events](#events)
   - [Components](#components)
 - [Database](#database)
@@ -38,7 +41,7 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
 - **Interactive setup.** `npm run setup` collects your credentials, configures the database and installs only the driver you need.
 - **Structured logging.** Winston-based logging with daily-rotated, compressed log files and colored console output in development.
 - **Centralized error handling.** Errors are reported to a Discord channel with a reference code, and users get a friendly message with the same code.
-- **Permission checks.** Commands can declare the bot permissions they need, and the bot checks them before running the command.
+- **Command rules.** Commands and components can declare a cooldown, the permissions the user or the bot needs, and whether they are server-only or owner-only. The framework checks them and replies to the user.
 - **Graceful shutdown.** On `SIGINT` / `SIGTERM` the bot disconnects from Discord and closes the database connection.
 
 ## Requirements
@@ -95,6 +98,7 @@ Configuration lives in three files:
 |---|---|---|
 | `BOT_TOKEN` | Yes | Bot token from the Developer Portal. Regenerate it immediately if it leaks. |
 | `DISCORD_ID` | Yes | Application ID, used to register slash commands. |
+| `BOT_OWNER_IDS` | No | Comma-separated user IDs allowed to use `ownerOnly` commands (`ownerIds`). Default: the application's owner or team. |
 | `DEV_GUILD_ID` | No | Server ID for registering slash commands instantly while developing (`commands.scope: guild` in `config/bot.yml`). |
 | `NODE_ENV` | No | `development` (default) or `production`. In production, `logging.level: auto` means `info` and `logging.console: auto` turns console output off. |
 | `BOT_ERROR_LOG_CHANNEL` | No | Channel ID where error reports are posted (`logging.channels.errors`). |
@@ -117,9 +121,10 @@ Everything in `config/bot.yml` is optional: a missing setting uses its default, 
 |---|---|
 | `client` | Gateway `intents`, `partials`, `allowedMentions` (by default the bot can only ping users, never `@everyone` or roles) and `cacheLimits` to cap memory use. |
 | `presence` | Online `status` and the `activities` shown under the bot's name, rotated every `interval` seconds in `random` or `sequential` `order`. |
-| `commands` | Register slash commands `global`ly or in specific `guildIds`, and whether to register them automatically at startup (`autoDeploy`). |
+| `commands` | Register slash commands `global`ly or in specific `guildIds`, whether to register them automatically at startup (`autoDeploy`), and a `defaultCooldown`. |
+| `ownerIds` | Who may use `ownerOnly` commands and components. Empty means the application's owner or team members. |
 | `errors` | Whether error replies are `ephemeral`, their embed `color`, the length of the error code, and an optional `supportUrl` button. |
-| `messages` | Every text users see: unknown command or component, missing permissions, and the error reply. `{placeholders}` are filled in when sent. |
+| `messages` | Every text users see: unknown command or component, missing permissions, cooldowns, server-only and owner-only notices, and the error reply. `{placeholders}` are filled in when sent. |
 | `logging` | Log `level`, `directory`, `console` output, file rotation (`files.maxSize`, `files.maxDays`) and the Discord channels for error reports and database status. |
 | `sharding` | Whether to shard at all, `totalShards`, `respawn`, and spawn timing. With `enabled: false` the bot runs in a single process. |
 | `paths` | The folders commands, events, components, handlers and database models are loaded from. |
@@ -162,9 +167,6 @@ export default {
     .setName("hello")
     .setDescription("Greets you"),
 
-  // Optional: permissions the bot needs (names from PermissionsBitField.Flags)
-  requiredPermissions: ["SendMessages"],
-
   async execute(client, interaction) {
     await interaction.reply(`Hello, ${interaction.user.username}!`);
   },
@@ -172,6 +174,85 @@ export default {
 ```
 
 Commands are registered with Discord when the bot starts, but only if they changed since the last registration, so restarts are fast. By default they are registered globally. While developing, set `commands.scope: guild` in `config/bot.yml` and `DEV_GUILD_ID` in `.env` to register them in your test server only, where changes appear instantly. Errors thrown from `execute` are caught and sent to the central error handler.
+
+### Command rules
+
+Add any of these to a command (or component) file. The framework checks them before `execute` runs and, if one fails, replies to the user with the matching text from `messages` in `config/bot.yml`.
+
+```js
+export default {
+  data: new SlashCommandBuilder().setName("ban").setDescription("Ban a member"),
+
+  cooldown: 10,                      // seconds each user must wait between uses
+  userPermissions: ["BanMembers"],   // the user needs these
+  botPermissions: ["BanMembers"],    // the bot needs these in this channel
+  guildOnly: true,                   // not in DMs
+  ownerOnly: false,                  // only ownerIds from config/bot.yml
+
+  async execute(client, interaction) { /* ... */ },
+};
+```
+
+| Rule | Notes |
+|---|---|
+| `cooldown` | Per user and per command. Commands without one use `commands.defaultCooldown` (default `0`, none); set `cooldown: 0` to opt out. The user sees a live countdown. |
+| `userPermissions` / `botPermissions` | Names from discord.js `PermissionFlagsBits`, such as `ManageGuild`. A file that needs permissions only works in servers. `requiredPermissions` still works as the old name for `botPermissions`. |
+| `guildOnly` | To also hide the command in DMs, use `.setContexts(InteractionContextType.Guild)` on the builder. |
+| `ownerOnly` | Owners come from `ownerIds` in `config/bot.yml` (or `BOT_OWNER_IDS`), or else the application's owner or team in the Developer Portal. |
+
+A file with an unknown permission name or an invalid rule is skipped at startup with a warning that says why.
+
+> [!TIP]
+> `userPermissions` is enforced by the bot. To also hide a command from members who can't use it, add `.setDefaultMemberPermissions(PermissionFlagsBits.BanMembers)` to the builder; server admins can then adjust it in Server Settings → Integrations.
+
+### Autocomplete
+
+Mark an option with `.setAutocomplete(true)` and add an `autocomplete` function. It runs as the user types:
+
+```js
+export default {
+  data: new SlashCommandBuilder()
+    .setName("color")
+    .setDescription("Pick a color")
+    .addStringOption((option) => option.setName("name").setDescription("Color").setAutocomplete(true)),
+
+  async autocomplete(client, interaction) {
+    const typed = interaction.options.getFocused().toLowerCase();
+    const colors = ["red", "green", "blue"].filter((color) => color.startsWith(typed));
+    await interaction.respond(colors.map((color) => ({ name: color, value: color })));
+  },
+
+  async execute(client, interaction) {
+    await interaction.reply(`You picked ${interaction.options.getString("name")}.`);
+  },
+};
+```
+
+Discord can't show an error for autocomplete, so if `autocomplete` throws, the error is logged and the user sees an empty list.
+
+### Context menu commands
+
+Commands in the right-click **Apps** menu of a user or a message live in `src/commands/` too. Use a `ContextMenuCommandBuilder`:
+
+```js
+// src/commands/moderation/report.js
+import { ApplicationCommandType, ContextMenuCommandBuilder, MessageFlags } from "discord.js";
+
+export default {
+  data: new ContextMenuCommandBuilder()
+    .setName("Report message")
+    .setType(ApplicationCommandType.Message), // or ApplicationCommandType.User
+
+  guildOnly: true,
+
+  async execute(client, interaction) {
+    const message = interaction.targetMessage; // interaction.targetUser for User menus
+    await interaction.reply({ content: `Reported a message from ${message.author.tag}.`, flags: MessageFlags.Ephemeral });
+  },
+};
+```
+
+They are registered together with slash commands, and the same rules apply. A slash command and a context menu may share a name.
 
 ### Events
 
@@ -205,6 +286,24 @@ export default {
 ```
 
 Any button, select menu or modal created with `.setCustomId("confirm")` is then handled by this file.
+
+**Values in the customId.** To carry data such as a ticket or user ID, put `{placeholders}` in the handler's `customId`. Their values arrive as the second argument of `execute`, and the client as the third:
+
+```js
+// src/components/tickets/close.js
+export default {
+  customId: "ticket:close:{ticketId}",
+  userPermissions: ["ManageChannels"], // the same rules as commands work here
+
+  async execute(interaction, { ticketId }, client) {
+    await interaction.reply(`Closing ticket ${ticketId}...`);
+  },
+};
+
+// Somewhere else: new ButtonBuilder().setCustomId(`ticket:close:${ticket.id}`)
+```
+
+An exact `customId` wins over a template, and a template with more fixed text wins over a more general one, so `ticket:close:{id}` is chosen over `ticket:{action}:{id}`. For full control, `customId` can also be a regular expression; its named groups become the values. Keep custom IDs within Discord's 100-character limit.
 
 ## Database
 
@@ -427,7 +526,7 @@ Unhandled promise rejections and uncaught exceptions are also logged at the proc
 | Command | Description |
 |---|---|
 | `npm start` | Start the bot through the sharding manager. |
-| `npm test` | Run the tests: bot config, command registration and the database adapters. SQLite and D1 need `better-sqlite3`; set `TEST_MONGO_URI`, `TEST_MYSQL_URL` or `TEST_POSTGRES_URL` to include those databases. |
+| `npm test` | Run the tests: bot config, command rules and routing, command registration and the database adapters. SQLite and D1 need `better-sqlite3`; set `TEST_MONGO_URI`, `TEST_MYSQL_URL` or `TEST_POSTGRES_URL` to include those databases. |
 | `npm run commands:deploy` | Register slash commands with Discord now, even if they haven't changed. Add `-- --clear-global` to remove old global commands after switching to `scope: guild`. |
 | `npm run setup` | Interactive setup for credentials and the database. |
 | `npm run db:check` | Test the database connection without starting the bot. |
@@ -448,7 +547,9 @@ echo-discord/
 │   ├── bot/
 │   │   ├── botClientOptions.js   # Discord client built from config/bot.yml
 │   │   ├── config.js             # Loads and validates config/bot.yml (botConfig)
+│   │   ├── guards.js             # Command rules: cooldowns, permissions, guildOnly, ownerOnly
 │   │   ├── loadHandlers.js       # Imports everything in handlers/
+│   │   ├── registry.js           # Command keys and customId matching for components
 │   │   └── reply.js              # respond(): reply, edit or follow up, whatever the state
 │   ├── commands/<category>/      # Slash commands
 │   ├── components/<category>/    # Buttons, select menus, modals

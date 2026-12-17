@@ -30,7 +30,11 @@ const MIN_PRESENCE_INTERVAL = 15; // seconds; Discord rate-limits presence updat
 export const DEFAULT_MESSAGES = Object.freeze({
   commandNotFound: "🚫 Command `{command}` not found.",
   componentNotFound: "🔍 {type} `{id}` not found.",
-  missingPermissions: "❗ Missing permissions: `{permissions}`.",
+  botMissingPermissions: "❗ I'm missing these permissions here: `{permissions}`.",
+  userMissingPermissions: "🔒 You need these permissions to use {command}: `{permissions}`.",
+  cooldown: "⏳ You can use {command} again {retry}.",
+  guildOnly: "🏠 {command} only works in a server.",
+  ownerOnly: "⛔ {command} is only for the bot's owners.",
   error: Object.freeze({
     title: "❗ Command Failed",
     description: "There was an error executing this command.",
@@ -175,6 +179,12 @@ export function loadBotConfig(configPath = process.env.BOT_CONFIG || DEFAULT_BOT
     throw fail('commands.scope is "guild" but no server IDs are set. Set DEV_GUILD_ID in .env or list them in commands.guildIds.');
   }
 
+  // ── owners ────────────────────────────────────────────────────
+  // Entries may hold several comma-separated IDs, so one "${BOT_OWNER_IDS}" can list them all.
+  const ownerIds = [...new Set(list(raw.ownerIds, "ownerIds", []).flatMap((entry) => entry.split(/[\s,]+/)).filter(Boolean))];
+  const badOwners = ownerIds.filter((id) => !SNOWFLAKE.test(id));
+  if (badOwners.length) throw fail(`ownerIds must be user IDs (17–20 digits); got ${badOwners.join(", ")}.`);
+
   // ── errors ────────────────────────────────────────────────────
   const errors = section(raw.errors, "errors");
   const colorValue = typeof errors.color === "number" ? errors.color : text(errors.color, "errors.color", "Red").trim() || "Red";
@@ -196,9 +206,11 @@ export function loadBotConfig(configPath = process.env.BOT_CONFIG || DEFAULT_BOT
   const unknownErrorText = Object.keys(errorTexts).find((key) => !(key in DEFAULT_MESSAGES.error));
   if (unknownErrorText) throw fail(`messages.error.${unknownErrorText} is not a known message. Known: ${Object.keys(DEFAULT_MESSAGES.error).join(", ")}.`);
   const messages = {
-    commandNotFound: text(messagesRaw.commandNotFound, "messages.commandNotFound", DEFAULT_MESSAGES.commandNotFound),
-    componentNotFound: text(messagesRaw.componentNotFound, "messages.componentNotFound", DEFAULT_MESSAGES.componentNotFound),
-    missingPermissions: text(messagesRaw.missingPermissions, "messages.missingPermissions", DEFAULT_MESSAGES.missingPermissions),
+    ...Object.fromEntries(
+      Object.entries(DEFAULT_MESSAGES)
+        .filter(([key]) => key !== "error")
+        .map(([key, fallback]) => [key, text(messagesRaw[key], `messages.${key}`, fallback)])
+    ),
     error: Object.fromEntries(
       Object.entries(DEFAULT_MESSAGES.error).map(([key, fallback]) => [key, text(errorTexts[key], `messages.error.${key}`, fallback)])
     ),
@@ -247,7 +259,9 @@ export function loadBotConfig(configPath = process.env.BOT_CONFIG || DEFAULT_BOT
       scope,
       guildIds,
       autoDeploy: flag(commands.autoDeploy, "commands.autoDeploy", true),
+      defaultCooldown: number(commands.defaultCooldown, "commands.defaultCooldown", 0, { min: 0 }),
     },
+    ownerIds,
     errors: {
       supportUrl: url(errors.supportUrl, "errors.supportUrl"),
       ephemeral: flag(errors.ephemeral, "errors.ephemeral", true),

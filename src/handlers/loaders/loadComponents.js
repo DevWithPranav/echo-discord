@@ -1,4 +1,3 @@
-import { Collection } from "discord.js";
 import client from "../../bot/botClientOptions.js";
 import logger from "../../logger.js";
 import fs from "node:fs";
@@ -6,6 +5,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import colors from "colors";
 import { botConfig } from "../../bot/config.js";
+import { validateGuards } from "../../bot/guards.js";
+import { ComponentRegistry, compileCustomId } from "../../bot/registry.js";
 
 const emoji = {
   load: "📦",
@@ -15,8 +16,21 @@ const emoji = {
   system: "🧩 ",
 };
 
-// Initialize component collection
-client.components = new Collection();
+// Buttons, select menus and modals, matched by customId (exact, "{param}" template or RegExp).
+client.components = new ComponentRegistry();
+
+/** Checks a component file; returns the problems found (empty when it can be loaded). */
+export function validateComponent(component) {
+  if (!component || component.customId === undefined || typeof component.execute !== "function") {
+    return ['missing "customId" or "execute()"'];
+  }
+  try {
+    compileCustomId(component.customId);
+  } catch (err) {
+    return [err.message];
+  }
+  return validateGuards(component);
+}
 
 const loadComponents = async () => {
   console.log(`${emoji.system} System`.cyan, ">>".blue, "Loading Components...".green);
@@ -28,6 +42,7 @@ const loadComponents = async () => {
     return;
   }
 
+  client.components.clear();
   const folders = fs.readdirSync(basePath);
 
   for (const folder of folders) {
@@ -46,16 +61,18 @@ const loadComponents = async () => {
         const imported = await import(pathToFileURL(filePath).href);
         const component = imported?.default;
 
-        if (!component || !component.customId || typeof component.execute !== "function") {
-          logger.warn(
-            `${emoji.warn} Skipped invalid component: ${filePath} — missing "customId" or "execute()"`
-          );
+        const problems = validateComponent(component);
+        if (problems.length) {
+          logger.warn(`${emoji.warn} Skipped component at ${filePath}: ${problems.join("; ")}`);
           continue;
         }
 
-        client.components.set(component.customId, component);
+        const replaced = client.components.add(component);
+        if (replaced !== undefined) {
+          logger.warn(`${emoji.warn} Two components use customId ${replaced}; ${filePath} replaces the first one.`);
+        }
         console.log(
-          `${emoji.success} Loaded component: ${component.customId}`.green
+          `${emoji.success} Loaded component: ${String(component.customId)}`.green
         );
       } catch (err) {
         logger.error(`${emoji.error} Failed to load component at ${filePath}: ${err.message}`);

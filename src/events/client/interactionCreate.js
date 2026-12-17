@@ -1,13 +1,19 @@
-import { Events, PermissionsBitField } from 'discord.js';
+import { ApplicationCommandType, Events } from 'discord.js';
 import errorHandler from './errCreate.js';
+import logger from '../../logger.js';
 import { botConfig, formatMessage } from '../../bot/config.js';
 import { respond } from '../../bot/reply.js';
+import { checkGuards } from '../../bot/guards.js';
+import { commandKey } from '../../bot/registry.js';
 
 export default {
   name: Events.InteractionCreate,
   async execute(interaction, client) {
+    // Autocomplete can't show error messages, so it handles its own errors.
+    if (interaction.isAutocomplete()) return handleAutocomplete(interaction, client);
+
     try {
-      if (interaction.isChatInputCommand()) {
+      if (interaction.isChatInputCommand() || interaction.isContextMenuCommand()) {
         await handleCommand(interaction, client);
       } else if (interaction.isButton()) {
         await handleComponent(interaction, client, "button");
@@ -24,37 +30,55 @@ export default {
   }
 };
 
+/** How a command is named in messages to users: "`/ping`" or "`Report user`". */
+const commandLabel = (interaction) =>
+  interaction.commandType === ApplicationCommandType.ChatInput ? `\`/${interaction.commandName}\`` : `\`${interaction.commandName}\``;
+
 async function handleCommand(interaction, client) {
-  const command = client.commands.get(interaction.commandName);
+  const key = commandKey(interaction.commandType, interaction.commandName);
+  const command = client.commands.get(key);
+  const label = commandLabel(interaction);
 
   if (!command) {
-    console.warn(`⚠️ Command "${interaction.commandName}" not found.`);
-    return await sendErrorReply(
-      interaction,
-      formatMessage(botConfig.messages.commandNotFound, { command: interaction.commandName })
-    );
+    console.warn(`⚠️ Command "${key}" not found.`);
+    return await sendErrorReply(interaction, formatMessage(botConfig.messages.commandNotFound, { command: interaction.commandName }));
   }
 
-  const missing = checkPermissions(interaction, command.requiredPermissions || []);
-  if (missing.length > 0) {
-    return await sendErrorReply(
-      interaction,
-      formatMessage(botConfig.messages.missingPermissions, { permissions: missing.join(', ') })
-    );
-  }
+  const blocked = await checkGuards(client, interaction, command, {
+    key: `command:${key}`,
+    label,
+    defaultCooldown: botConfig.commands.defaultCooldown,
+  });
+  if (blocked) return await sendErrorReply(interaction, blocked);
 
   try {
     await command.execute(client, interaction);
   } catch (err) {
-    console.error(`🔥 Error in command "${interaction.commandName}":`, err);
+    console.error(`🔥 Error in command "${key}":`, err);
     throw err;
   }
 }
 
-async function handleComponent(interaction, client, type) {
-  const handler = client.components.get(interaction.customId);
+async function handleAutocomplete(interaction, client) {
+  const command = client.commands.get(commandKey(ApplicationCommandType.ChatInput, interaction.commandName));
 
-  if (!handler) {
+  if (typeof command?.autocomplete !== 'function') {
+    logger.warn(`/${interaction.commandName} has an autocomplete option but no autocomplete() function.`);
+    return interaction.respond([]).catch(() => {});
+  }
+
+  try {
+    await command.autocomplete(client, interaction);
+  } catch (err) {
+    logger.error(`Autocomplete for /${interaction.commandName} failed: ${err.stack || err.message}`);
+    if (!interaction.responded) await interaction.respond([]).catch(() => {});
+  }
+}
+
+async function handleComponent(interaction, client, type) {
+  const match = client.components.match(interaction.customId);
+
+  if (!match) {
     console.warn(`⚠️ ${type} "${interaction.customId}" not found.`);
     return await sendErrorReply(
       interaction,
@@ -62,24 +86,20 @@ async function handleComponent(interaction, client, type) {
     );
   }
 
+  const { component, params } = match;
+  const blocked = await checkGuards(client, interaction, component, {
+    key: `component:${String(component.customId)}`,
+    label: `this ${type}`,
+  });
+  if (blocked) return await sendErrorReply(interaction, blocked);
+
   try {
-    await handler.execute(interaction);
+    // params holds the {placeholders} from a customId like "ticket:close:{id}".
+    await component.execute(interaction, params, client);
   } catch (err) {
     console.error(`🔥 Error in ${type} "${interaction.customId}":`, err);
     throw err;
   }
-}
-
-function checkPermissions(interaction, requiredPermissions) {
-  const bot = interaction.guild?.members?.me;
-  if (!bot) {
-    console.warn("⚠️ Could not fetch bot member from guild.");
-    return [];
-  }
-
-  return requiredPermissions.filter(perm =>
-    !bot.permissions.has(PermissionsBitField.Flags[perm])
-  );
 }
 
 async function sendErrorReply(interaction, content) {
