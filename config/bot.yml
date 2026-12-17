@@ -125,6 +125,27 @@ sharding:
   spawnDelay: 5.5         # seconds between starting shards
   spawnTimeout: 30        # seconds a shard may take to become ready (-1 = wait forever)
 
+translations:
+  # Put one YAML file per language in src/locales/ (e.g. de.yml, es-ES.yml); create one with
+  # npm run make:locale de. Users get texts in their Discord language, falling back to this one.
+  defaultLocale: en-US
+  # Also try the server's language (set by community servers) before falling back.
+  useServerLocale: false
+
+tasks:
+  # Run the scheduled tasks in src/tasks/ (see npm run make:task).
+  enabled: true
+  # Time zone for cron schedules, e.g. Europe/Berlin. Empty = the server's time zone.
+  timezone: ""
+
+health:
+  # An HTTP endpoint reporting whether the bot is connected to Discord, used by the
+  # Docker health check. 127.0.0.1 keeps it private to the machine or container.
+  enabled: true
+  host: 127.0.0.1
+  port: "${HEALTH_PORT:-8080}"
+  path: /health
+
 # Folders the framework loads code from, relative to the project folder.
 # The Docker image only contains config/ and src/, so keep these inside src/.
 paths:
@@ -133,6 +154,8 @@ paths:
   components: src/components
   handlers: src/handlers
   models: src/database/models
+  locales: src/locales
+  tasks: src/tasks
 
 # Overrides for `npm run start:dev` only, applied on top of the settings above.
 # Any setting from this file can go here; groups are merged, everything else is replaced.

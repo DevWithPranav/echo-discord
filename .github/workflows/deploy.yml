@@ -113,18 +113,26 @@ jobs:
             && docker compose --env-file image.env up -d --remove-orphans"
           ssh deploy-target "docker logout ghcr.io >/dev/null; docker image prune -f >/dev/null"
 
-      - name: Verify the bot is running
+      - name: Verify the bot is connected to Discord
         if: steps.settings.outputs.ready == 'true'
         run: |
           set -uo pipefail
-          sleep 30
-          if ssh deploy-target "cd '${DEPLOY_PATH}' && docker compose --env-file image.env ps --status running --services" | grep -qx bot; then
-            echo "Bot is running."
-          else
-            echo "::error title=Bot not running::The container is not running 30s after deploy. Recent logs:"
-            ssh deploy-target "cd '${DEPLOY_PATH}' && docker compose --env-file image.env logs --tail 50 bot" || true
-            exit 1
-          fi
+          # Waits for the image's HEALTHCHECK (all shards connected), up to 4 minutes.
+          state=""
+          for _ in $(seq 1 24); do
+            sleep 10
+            container=$(ssh deploy-target "cd '${DEPLOY_PATH}' && docker compose --env-file image.env ps -q bot" || true)
+            if [ -z "$container" ]; then state="not running"; continue; fi
+            state=$(ssh deploy-target "docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $container" || echo "unknown")
+            echo "Bot: $state"
+            case "$state" in
+              healthy) echo "Bot is connected to Discord."; exit 0 ;;
+              unhealthy|exited|dead) break ;;
+            esac
+          done
+          echo "::error title=Bot not healthy::The bot is '$state' after deploy. Recent logs:"
+          ssh deploy-target "cd '${DEPLOY_PATH}' && docker compose --env-file image.env logs --tail 50 bot" || true
+          exit 1
 
       - name: Clean up SSH key
         if: always()

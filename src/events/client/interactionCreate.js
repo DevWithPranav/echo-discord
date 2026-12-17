@@ -1,7 +1,8 @@
 import { ApplicationCommandType, Events } from 'discord.js';
 import errorHandler from './errCreate.js';
 import logger from '../../logger.js';
-import { botConfig, formatMessage } from '../../bot/config.js';
+import { botConfig } from '../../bot/config.js';
+import { frameworkText } from '../../bot/i18n.js';
 import { respond } from '../../bot/reply.js';
 import { checkGuards } from '../../bot/guards.js';
 import { commandKey } from '../../bot/registry.js';
@@ -30,47 +31,70 @@ export default {
   }
 };
 
-/** How a command is named in messages to users: "`/ping`" or "`Report user`". */
-const commandLabel = (interaction) =>
-  interaction.commandType === ApplicationCommandType.ChatInput ? `\`/${interaction.commandName}\`` : `\`${interaction.commandName}\``;
-
-async function handleCommand(interaction, client) {
+/**
+ * Finds the file that handles a command interaction. For a command built from a folder that is
+ * the subcommand's file, checked against the command, its group and itself (in that order).
+ * @returns {{ handler: object, layers: object[], name: string } | null}
+ */
+function resolveCommand(client, interaction) {
   const key = commandKey(interaction.commandType, interaction.commandName);
   const command = client.commands.get(key);
-  const label = commandLabel(interaction);
-
-  if (!command) {
-    console.warn(`⚠️ Command "${key}" not found.`);
-    return await sendErrorReply(interaction, formatMessage(botConfig.messages.commandNotFound, { command: interaction.commandName }));
+  if (!command) return null;
+  if (!command.subcommands) {
+    return { handler: command, layers: [{ module: command, key: `command:${key}`, defaultCooldown: botConfig.commands.defaultCooldown }], name: key };
   }
 
-  const blocked = await checkGuards(client, interaction, command, {
-    key: `command:${key}`,
-    label,
-    defaultCooldown: botConfig.commands.defaultCooldown,
-  });
+  const group = interaction.options.getSubcommandGroup(false);
+  const route = group ? `${group} ${interaction.options.getSubcommand(false)}` : interaction.options.getSubcommand(false);
+  const entry = command.subcommands.get(route);
+  if (!entry) return null;
+
+  const layers = [{ module: command, key: `command:${key}` }];
+  if (entry.group) layers.push({ module: entry.group, key: `command:${key} ${group}` });
+  layers.push({ module: entry.module, key: `command:${key} ${route}`, defaultCooldown: botConfig.commands.defaultCooldown });
+  return { handler: entry.module, layers, name: `${key} ${route}` };
+}
+
+/** How a command is named in messages to users: "`/ticket open`" or "`Report user`". */
+const commandLabel = (interaction) => {
+  if (interaction.commandType !== ApplicationCommandType.ChatInput) return `\`${interaction.commandName}\``;
+  const parts = [interaction.commandName, interaction.options?.getSubcommandGroup?.(false), interaction.options?.getSubcommand?.(false)];
+  return `\`/${parts.filter(Boolean).join(" ")}\``;
+};
+
+async function handleCommand(interaction, client) {
+  const resolved = resolveCommand(client, interaction);
+  const label = commandLabel(interaction);
+
+  if (!resolved) {
+    console.warn(`⚠️ Command ${label} not found.`);
+    return await sendErrorReply(interaction, frameworkText(interaction, "commandNotFound", { command: label.slice(1, -1).replace(/^\//, "") }));
+  }
+
+  const blocked = await checkGuards(client, interaction, resolved.layers, { label });
   if (blocked) return await sendErrorReply(interaction, blocked);
 
   try {
-    await command.execute(client, interaction);
+    await resolved.handler.execute(client, interaction);
   } catch (err) {
-    console.error(`🔥 Error in command "${key}":`, err);
+    console.error(`🔥 Error in command "${resolved.name}":`, err);
     throw err;
   }
 }
 
 async function handleAutocomplete(interaction, client) {
-  const command = client.commands.get(commandKey(ApplicationCommandType.ChatInput, interaction.commandName));
+  const resolved = resolveCommand(client, interaction);
+  const label = commandLabel(interaction);
 
-  if (typeof command?.autocomplete !== 'function') {
-    logger.warn(`/${interaction.commandName} has an autocomplete option but no autocomplete() function.`);
+  if (typeof resolved?.handler.autocomplete !== 'function') {
+    logger.warn(`${label} has an autocomplete option but no autocomplete() function.`);
     return interaction.respond([]).catch(() => {});
   }
 
   try {
-    await command.autocomplete(client, interaction);
+    await resolved.handler.autocomplete(client, interaction);
   } catch (err) {
-    logger.error(`Autocomplete for /${interaction.commandName} failed: ${err.stack || err.message}`);
+    logger.error(`Autocomplete for ${label} failed: ${err.stack || err.message}`);
     if (!interaction.responded) await interaction.respond([]).catch(() => {});
   }
 }
@@ -82,7 +106,7 @@ async function handleComponent(interaction, client, type) {
     console.warn(`⚠️ ${type} "${interaction.customId}" not found.`);
     return await sendErrorReply(
       interaction,
-      formatMessage(botConfig.messages.componentNotFound, { type, id: interaction.customId })
+      frameworkText(interaction, "componentNotFound", { type, id: interaction.customId })
     );
   }
 

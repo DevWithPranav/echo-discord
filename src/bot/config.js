@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import dotenv from "dotenv";
-import { ActivityType, Colors, GatewayIntentBits, Partials, resolveColor } from "discord.js";
+import { ActivityType, Colors, GatewayIntentBits, Locale, Partials, resolveColor } from "discord.js";
 import { interpolateEnv, PROJECT_ROOT } from "../database/config.js";
 
 // This module is imported (and reads ${…} values) before bot.js runs its own dotenv.config().
@@ -18,6 +18,7 @@ const enumNames = (enumObject) => Object.keys(enumObject).filter((key) => typeof
 const INTENT_NAMES = enumNames(GatewayIntentBits);
 const PARTIAL_NAMES = enumNames(Partials);
 const ACTIVITY_TYPES = enumNames(ActivityType);
+const LOCALES = [...new Set(Object.values(Locale).flatMap((locale) => [locale, locale.split("-")[0]]))];
 const SNOWFLAKE = /^\d{17,20}$/;
 const HTTP_URL = /^https?:\/\/\S+$/;
 
@@ -270,6 +271,27 @@ export function loadBotConfig(
   // ── paths ─────────────────────────────────────────────────────
   const paths = section(raw.paths, "paths");
 
+  // ── translations ──────────────────────────────────────────────
+  const translations = section(raw.translations, "translations");
+
+  // ── tasks ─────────────────────────────────────────────────────
+  const tasks = section(raw.tasks, "tasks");
+  const timezone = text(tasks.timezone, "tasks.timezone", "").trim();
+  if (timezone) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    } catch {
+      throw fail(`tasks.timezone must be an IANA time zone like "Europe/Berlin" or "UTC" (got "${timezone}").`);
+    }
+  }
+
+  // ── health ────────────────────────────────────────────────────
+  const health = section(raw.health, "health");
+  const healthPath = text(health.path, "health.path", "/health").trim() || "/health";
+  if (!/^\/[\w\-./]*$/.test(healthPath)) throw fail(`health.path must start with / (got "${healthPath}").`);
+  const healthPort = number(health.port, "health.port", 8080, { min: 1, integer: true });
+  if (healthPort > 65535) throw fail(`health.port must be at most 65535 (got ${healthPort}).`);
+
   return deepFreeze({
     client: {
       intents: names(client.intents, "client.intents", ["Guilds"], INTENT_NAMES, "intent"),
@@ -322,12 +344,28 @@ export function loadBotConfig(
       spawnDelay: number(sharding.spawnDelay, "sharding.spawnDelay", 5.5, { min: 0 }),
       spawnTimeout: number(sharding.spawnTimeout, "sharding.spawnTimeout", 30, { min: 1, allow: [-1] }),
     },
+    translations: {
+      defaultLocale: choice(translations.defaultLocale, "translations.defaultLocale", LOCALES, "en-US"),
+      useServerLocale: flag(translations.useServerLocale, "translations.useServerLocale", false),
+    },
+    tasks: {
+      enabled: flag(tasks.enabled, "tasks.enabled", true),
+      timezone,
+    },
+    health: {
+      enabled: flag(health.enabled, "health.enabled", true),
+      host: text(health.host, "health.host", "127.0.0.1").trim() || "127.0.0.1",
+      port: healthPort,
+      path: healthPath,
+    },
     paths: {
       commands: folder(paths.commands, "paths.commands", "src/commands"),
       events: folder(paths.events, "paths.events", "src/events"),
       components: folder(paths.components, "paths.components", "src/components"),
       handlers: folder(paths.handlers, "paths.handlers", "src/handlers"),
       models: folder(paths.models, "paths.models", "src/database/models"),
+      locales: folder(paths.locales, "paths.locales", "src/locales"),
+      tasks: folder(paths.tasks, "paths.tasks", "src/tasks"),
     },
     devMode,
     warnings,

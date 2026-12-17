@@ -44,5 +44,10 @@ RUN mkdir -p logs data && chown node:node logs data
 
 USER node
 
+# Healthy once every shard is connected to Discord (health endpoint in config/bot.yml).
+# start-period gives the shards time to log in; large bots may need more.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+  CMD ["node", "src/healthcheck.js"]
+
 ENTRYPOINT ["tini", "-g", "--"]
 CMD ["node", "src/shard.js"]

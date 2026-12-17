@@ -1,8 +1,10 @@
 // File templates for `npm run make:*`. Each plan function checks the input and returns
 // { file, content, notes } without touching the disk, so they are easy to test.
 import path from "node:path";
-import { Events } from "discord.js";
+import YAML from "yaml";
+import { Events, Locale } from "discord.js";
 import { compileCustomId } from "../bot/registry.js";
+import { validateTask } from "../bot/tasks.js";
 import { PROJECT_ROOT } from "../database/config.js";
 
 const q = (text) => JSON.stringify(text); // a safe JS string literal
@@ -60,6 +62,83 @@ ${RULES_HINT}
 `,
     notes: [`/${commandName} is registered with Discord the next time the bot starts.`],
   };
+}
+
+/**
+ * A subcommand in a command folder. Also plans the folder's _command.js (and _group.js), which
+ * the CLI only writes when they don't exist yet.
+ */
+export function planSubcommand({ command, name, group, description, category = "general" }, { paths }) {
+  const check = (value, what) => {
+    const text = String(value ?? "").trim().toLowerCase();
+    if (!SLASH_NAME.test(text)) throw new Error(`"${value}" can't be a ${what} name: use 1–32 lowercase letters, numbers, - or _ (no spaces).`);
+    return text;
+  };
+  const commandName = check(command, "command");
+  const subName = check(name, "subcommand");
+  const groupName = group === undefined ? null : check(group, "group");
+  const text = String(description ?? "").trim() || `Describe what /${[commandName, groupName, subName].filter(Boolean).join(" ")} does`;
+  if (text.length > 100) throw new Error("The description can be at most 100 characters.");
+
+  const dir = path.join(paths.commands, toFileName(category), toFileName(commandName));
+  const subDir = groupName ? path.join(dir, toFileName(groupName)) : dir;
+  const full = `/${[commandName, groupName, subName].filter(Boolean).join(" ")}`;
+
+  const files = [
+    {
+      file: path.join(dir, "_command.js"),
+      optional: true,
+      content: `import { SlashCommandBuilder } from "discord.js";
+
+// /${commandName}: every .js file in this folder is one of its subcommands,
+// and every subfolder with a _group.js is a subcommand group.
+export default {
+  data: new SlashCommandBuilder()
+    .setName(${q(commandName)})
+    .setDescription(${q(`Describe what /${commandName} is for`)}),
+
+  // Rules here apply to every subcommand (see "Command rules" in the README), e.g.
+  // guildOnly: true,
+};
+`,
+    },
+  ];
+  if (groupName) {
+    files.push({
+      file: path.join(subDir, "_group.js"),
+      optional: true,
+      content: `import { SlashCommandSubcommandGroupBuilder } from "discord.js";
+
+// /${commandName} ${groupName} ...: every .js file in this folder is a subcommand of this group.
+export default {
+  data: new SlashCommandSubcommandGroupBuilder()
+    .setName(${q(groupName)})
+    .setDescription(${q(`Describe the ${groupName} commands`)}),
+
+  // Rules here apply to every subcommand in the group, e.g.
+  // userPermissions: ["ManageGuild"],
+};
+`,
+    });
+  }
+  files.push({
+    file: path.join(subDir, `${toFileName(subName)}.js`),
+    content: `import { SlashCommandSubcommandBuilder } from "discord.js";
+
+export default {
+  data: new SlashCommandSubcommandBuilder()
+    .setName(${q(subName)})
+    .setDescription(${q(text)}),
+
+${RULES_HINT}
+  async execute(client, interaction) {
+    await interaction.reply(${q(`Hello from ${full}!`)});
+  },
+};
+`,
+  });
+
+  return { files, notes: [`${full} is registered with Discord the next time the bot starts.`] };
 }
 
 export function planContextMenu({ name, type = "user", category = "general" }, { paths }) {
@@ -242,8 +321,70 @@ export default defineModel(${q(modelName)}, {
   };
 }
 
+/** A scheduled task: --every 1h, or --cron "0 9 * * *" (default: every hour). */
+export function planTask({ name, every, cron }, { paths }) {
+  const taskName = toFileName(name ?? "");
+  if (!name || taskName === "handler") throw new Error("A task needs a name, e.g. daily-report.");
+  if (every !== undefined && cron !== undefined) throw new Error("Use either --every or --cron, not both.");
+  const timing = cron !== undefined ? { schedule: String(cron) } : { every: every ?? "1h" };
+  const problems = validateTask({ ...timing, execute() {} });
+  if (problems.length) throw new Error(problems.join("; "));
+
+  const timingLine = timing.schedule !== undefined
+    ? `  schedule: ${q(timing.schedule)}, // cron: minute hour day-of-month month day-of-week`
+    : `  every: ${q(String(timing.every))}, // 30s, 5m, 1h, 1d ... (or a cron \`schedule\` like "0 9 * * *")`;
+
+  return {
+    file: path.join(paths.tasks, `${taskName}.js`),
+    content: `import logger from ${q(importPath(paths.tasks, path.join(PROJECT_ROOT, "src", "logger.js")))};
+
+export default {
+${timingLine}
+  // timezone: "Europe/Berlin",  // for cron schedules; default: tasks.timezone in config/bot.yml
+  // runOnStart: true,           // also run once when the bot comes online
+  // allShards: true,            // run on every shard, not only the first
+
+  // Runs while the bot is online. A run is skipped if the previous one hasn't finished.
+  async execute(client) {
+    logger.info(${q(`Task ${taskName} ran`)});
+  },
+};
+`,
+    notes: [`Runs ${timing.schedule !== undefined ? `on "${timing.schedule}"` : `every ${timing.every}`} once the bot is online. Run it now from code with client.tasks.run("${taskName}").`],
+  };
+}
+
+const LOCALE_FILE_NAMES = [...new Set(Object.values(Locale).flatMap((locale) => [locale, locale.split("-")[0]]))];
+
+/** A translation file, prefilled with the framework's texts (from config/bot.yml) to translate. */
+export function planLocale({ locale }, { paths, messages }) {
+  const name = LOCALE_FILE_NAMES.find((candidate) => candidate.toLowerCase() === String(locale ?? "").trim().toLowerCase());
+  if (!name) throw new Error(`"${locale}" is not a Discord locale. Use one of: ${LOCALE_FILE_NAMES.join(", ")}`);
+  const covers = name.includes("-") ? name : Object.values(Locale).filter((value) => value.split("-")[0] === name).join(", ");
+
+  return {
+    file: path.join(paths.locales, `${name}.yml`),
+    content: `# Texts for users whose Discord language is ${covers}.
+# Your own texts: add keys here and use them with t(interaction, "key", { values }):
+#   import { t } from "<path to>/src/bot/i18n.js";
+#   await interaction.reply(t(interaction, "greeting", { name: interaction.user.username }));
+#
+# greeting: "Hello, {name}!"
+# tickets:
+#   opened: "Ticket {id} opened."     # t(interaction, "tickets.opened", { id })
+
+# The framework's own texts. Translate them, or delete any line to keep the text from config/bot.yml.
+# Keep the {placeholders} as they are.
+${YAML.stringify({ messages }, { lineWidth: 0 })}`,
+    notes: [`Users with ${covers} get these texts from the next start.`],
+  };
+}
+
 export const PLANS = {
+  task: planTask,
+  locale: planLocale,
   command: planCommand,
+  subcommand: planSubcommand,
   context: planContextMenu,
   component: planComponent,
   event: planEvent,

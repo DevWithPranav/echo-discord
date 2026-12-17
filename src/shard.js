@@ -4,6 +4,7 @@ import path from "path";
 import colors from "colors";
 import dotenv from "dotenv";
 import { botConfig } from "./bot/config.js";
+import { managerHealth, startHealthServer } from "./bot/health.js";
 dotenv.config({ quiet: true });
 
 // === Constants & Setup ===
@@ -54,6 +55,12 @@ function startShards() {
   });
 
   logSystem(`${emoji.startup} Launching Shards...`, "green");
+
+  // 🩺 Health endpoint for all shards (`health` in config/bot.yml)
+  startHealthServer(botConfig.health, managerHealth(manager, Date.now()), {
+    info: (message) => logSystem(`🩺 ${message}`, "grey"),
+    warn: (message) => logSystem(`${emoji.warning} ${message}`, "yellow"),
+  });
 
   // === Shard Lifecycle Events ===
   manager.on("shardCreate", (shard) => {

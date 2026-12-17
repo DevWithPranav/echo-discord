@@ -23,10 +23,14 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
   - [Command rules](#command-rules)
   - [Autocomplete](#autocomplete)
   - [Context menu commands](#context-menu-commands)
+  - [Subcommands](#subcommands)
   - [Events](#events)
   - [Components](#components)
+  - [Translations](#translations)
+  - [Scheduled tasks](#scheduled-tasks)
 - [Database](#database)
 - [Docker](#docker)
+  - [Health check](#health-check)
 - [CI/CD](#cicd)
 - [Logging and Error Handling](#logging-and-error-handling)
 - [Scripts](#scripts)
@@ -45,6 +49,10 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
 - **Interactive setup.** `npm run setup` collects your credentials, configures the database and installs only the driver you need.
 - **Structured logging.** Winston-based logging with daily-rotated, compressed log files and colored console output in development.
 - **Centralized error handling.** Errors are reported to a Discord channel with a reference code, and users get a friendly message with the same code.
+- **Subcommands as files.** `/ticket open` and `/ticket close` live in their own files and are combined into one command.
+- **Translations.** Users see your texts, and the framework's, in their Discord language.
+- **Scheduled tasks.** Files in `src/tasks/` run on a cron schedule or an interval while the bot is online.
+- **Health check.** An endpoint that reports whether every shard is connected to Discord, used by Docker and deploys.
 - **Command rules.** Commands and components can declare a cooldown, the permissions the user or the bot needs, and whether they are server-only or owner-only. The framework checks them and replies to the user.
 - **Graceful shutdown.** On `SIGINT` / `SIGTERM` the bot disconnects from Discord and closes the database connection.
 
@@ -121,6 +129,7 @@ Configuration lives in three files:
 | `SERVICE_NAME` | No | Overrides `logging.serviceName`, which is attached to every log entry. |
 | `DATABASE_CONFIG` | No | Path to an alternative database config file. Default: `config/database.yml`. |
 | `BOT_CONFIG` | No | Path to an alternative bot config file. Default: `config/bot.yml`. |
+| `HEALTH_PORT` | No | Port of the health endpoint (`health.port`). Default: `8080`. |
 
 Database credentials (`MONGO_URI`, `POSTGRES_URL`, and so on) are listed under [Supported databases](#supported-databases).
 
@@ -141,6 +150,9 @@ Everything in `config/bot.yml` is optional: a missing setting uses its default, 
 | `logging` | Log `level`, `directory`, `console` output, file rotation (`files.maxSize`, `files.maxDays`) and the Discord channels for error reports and database status. |
 | `sharding` | Whether to shard at all, `totalShards`, `respawn`, and spawn timing. With `enabled: false` the bot runs in a single process. |
 | `paths` | The folders commands, events, components, handlers and database models are loaded from. |
+| `translations` | The `defaultLocale` users fall back to, and whether to try the server's language too. See [Translations](#translations). |
+| `tasks` | Whether scheduled tasks run, and the time zone for cron schedules. See [Scheduled tasks](#scheduled-tasks). |
+| `health` | The health endpoint's `host`, `port` and `path`, or `enabled: false`. See [Health check](#health-check). |
 | `development` | Overrides used only by `npm run start:dev`. Any setting above can go here. See [Development mode](#development-mode). |
 
 For example, to show a rotating status and send error replies publicly:
@@ -204,7 +216,10 @@ Generators create a working starter file in the right folder. Leave out the name
 | `npm run make:context <name>` | A user or message context menu command. |
 | `npm run make:component <customId>` | A button, select menu or modal handler. `{placeholders}` in the customId become values, as in `ticket:close:{id}`. |
 | `npm run make:event <EventName>` | An event listener, such as `guildMemberAdd`. It tells you if the event needs an intent you haven't enabled. |
+| `npm run make:subcommand <command> <name>` | A subcommand file, plus its command folder's `_command.js` (and `_group.js` with `--group`) if missing. |
 | `npm run make:model <Name>` | A database model in `src/database/models/`. |
+| `npm run make:task <name>` | A scheduled task in `src/tasks/`. Default: every hour. |
+| `npm run make:locale <locale>` | A translation file such as `src/locales/de.yml`, prefilled with the framework's texts. |
 
 Options go after `--`:
 
@@ -214,6 +229,9 @@ npm run make:context "Report message" -- --type message
 npm run make:component "poll:vote:{option}" -- --kind select
 npm run make:event guildCreate -- --once
 npm run make:model Ticket -- --table support_tickets
+npm run make:subcommand ticket reset -- --group admin
+npm run make:task daily-report -- --cron "0 9 * * *"
+npm run make:locale es-ES
 ```
 
 Existing files are never overwritten unless you add `--force`.
@@ -320,6 +338,50 @@ export default {
 
 They are registered together with slash commands, and the same rules apply. A slash command and a context menu may share a name.
 
+### Subcommands
+
+A folder inside a command category is one slash command, and each file in it is one subcommand:
+
+```text
+src/commands/support/ticket/
+├── _command.js        # /ticket itself: name, description and rules for every subcommand
+├── open.js            # /ticket open
+├── close.js           # /ticket close
+└── admin/
+    ├── _group.js      # the "admin" group
+    └── reset.js       # /ticket admin reset
+```
+
+```js
+// src/commands/support/ticket/_command.js
+import { SlashCommandBuilder } from "discord.js";
+
+export default {
+  data: new SlashCommandBuilder().setName("ticket").setDescription("Support tickets"),
+  guildOnly: true, // rules here apply to every subcommand
+};
+```
+
+```js
+// src/commands/support/ticket/open.js
+import { SlashCommandSubcommandBuilder } from "discord.js";
+
+export default {
+  data: new SlashCommandSubcommandBuilder()
+    .setName("open")
+    .setDescription("Open a ticket")
+    .addStringOption((option) => option.setName("topic").setDescription("What it's about").setRequired(true)),
+
+  cooldown: 60,
+
+  async execute(client, interaction) {
+    await interaction.reply(`Ticket opened: ${interaction.options.getString("topic")}`);
+  },
+};
+```
+
+A group (`_group.js`) uses a `SlashCommandSubcommandGroupBuilder`. Rules are checked from the outside in: the command's, then the group's, then the subcommand's, and a cooldown only starts when all of them pass. Subcommands can have `autocomplete` too. `npm run make:subcommand ticket open` creates the files for you.
+
 ### Events
 
 Create a file in `src/events/<category>/`. The event's arguments are passed to `execute`, followed by the client.
@@ -370,6 +432,61 @@ export default {
 ```
 
 An exact `customId` wins over a template, and a template with more fixed text wins over a more general one, so `ticket:close:{id}` is chosen over `ticket:{action}:{id}`. For full control, `customId` can also be a regular expression; its named groups become the values. Keep custom IDs within Discord's 100-character limit.
+
+### Translations
+
+Put one YAML file per language in `src/locales/`, named after a Discord locale: `de.yml`, `es-ES.yml`, `pt-BR.yml`, or just the language (`es.yml` covers both `es-ES` and `es-419`). `npm run make:locale de` creates one, prefilled with the framework's texts to translate.
+
+```yaml
+# src/locales/de.yml
+greeting: "Hallo, {name}!"
+tickets:
+  opened: "Ticket {id} wurde geöffnet."
+
+# The framework's own texts (same keys as `messages` in config/bot.yml)
+messages:
+  cooldown: "⏳ Du kannst {command} {retry} wieder benutzen."
+```
+
+Use `t` with the interaction, and the user gets the text in their Discord language:
+
+```js
+import { t } from "../../bot/i18n.js";
+
+await interaction.reply(t(interaction, "greeting", { name: interaction.user.username }));
+await interaction.reply(t(interaction, "tickets.opened", { id: 42 }));
+```
+
+A text is looked up in the user's locale (`es-419`), then its language (`es`), then `translations.defaultLocale` (default `en-US`, so put your English texts in `src/locales/en-US.yml` or `en.yml`). The framework's texts fall back to `messages` in `config/bot.yml`. A key that exists nowhere is returned as is, with a warning in the log. Set `translations.useServerLocale: true` to also try the server's language (set by community servers) before the default.
+
+For command names and descriptions, use discord.js's `.setNameLocalizations()` and `.setDescriptionLocalizations()` on the builder; Discord shows those itself.
+
+### Scheduled tasks
+
+Files in `src/tasks/` run on a schedule while the bot is online:
+
+```js
+// src/tasks/daily-report.js
+export default {
+  schedule: "0 9 * * *",        // cron: every day at 09:00
+  timezone: "Europe/Berlin",    // optional; default tasks.timezone in config/bot.yml
+
+  async execute(client) {
+    const channel = await client.channels.fetch("123456789012345678");
+    await channel.send(`Good morning! I'm in ${client.guilds.cache.size} servers.`);
+  },
+};
+```
+
+| Setting | Notes |
+|---|---|
+| `schedule` | A cron expression (`minute hour day-of-month month day-of-week`, optionally with seconds first). [crontab.guru](https://crontab.guru) helps write them. |
+| `every` | Instead of `schedule`: an interval such as `30s`, `5m`, `1h`, `1h30m` or `1d`. |
+| `runOnStart` | Also run once as soon as the bot is online. |
+| `allShards` | Run on every shard. By default a task runs only on the first shard, so it runs once however many shards you have. |
+| `name` | Defaults to the file name. |
+
+A run is skipped if the previous one is still going, and errors are logged without stopping the schedule. Run a task by hand with `await client.tasks.run("daily-report")`. Turn all tasks off with `tasks.enabled: false`. `npm run make:task daily-report -- --cron "0 9 * * *"` creates a task file.
 
 ## Database
 
@@ -482,6 +599,16 @@ Logs are stored in the `logs` volume and a SQLite database file in the `data` vo
 > [!TIP]
 > With `NODE_ENV=production`, the logger writes to the log files only. To see logs in `docker compose logs` as well, set `logging.console: true` in `config/bot.yml`.
 
+### Health check
+
+The bot serves `GET http://127.0.0.1:8080/health`. It answers `200` when every shard is connected to Discord, and `503` while it is starting, reconnecting or a shard is down, with details:
+
+```json
+{ "healthy": true, "status": "ok", "uptime": 3600, "shards": [{ "ids": [0], "status": "Ready", "ping": 42, "guilds": 120 }] }
+```
+
+The Docker image's `HEALTHCHECK` uses it (through `npm run health`), so `docker compose ps` shows the bot as `healthy` or `unhealthy`, and deploys wait for `healthy`. The endpoint listens on `127.0.0.1` only, so it isn't reachable from outside the machine or container. Change `host`, `port` (or `HEALTH_PORT`) and `path` under `health` in `config/bot.yml`; to let an outside monitor reach it, set `host: 0.0.0.0` and publish the port. If the port is taken, the bot logs a warning and keeps running.
+
 ### Running a local database in Docker
 
 `docker-compose.yml` also defines MongoDB, MySQL and PostgreSQL services behind profiles. They have no published ports, so only the bot can reach them.
@@ -521,6 +648,8 @@ GitHub Actions (`.github/workflows/ci-cd.yml`) runs on every push to the branche
 | `release` | The above, then publishes `:X.Y.Z`, `:X.Y` and `:latest` and creates the GitHub Release `vX.Y.Z` from the `version` in `package.json`. |
 | `lts` | The above, then publishes the `:lts` image. |
 | Pull requests | Checks, tests and a Docker build. Nothing is published. |
+
+Deploys wait up to 4 minutes for the bot to report `healthy` (every shard connected to Discord) and fail with its recent logs if it doesn't.
 
 **Checks** run on Node.js 22 and 24: a syntax check of every file, `npm audit` of the production dependencies, and a lint of the workflows. **Tests** (`npm test`) run the database suite against Cloudflare D1 (a local mock of its HTTP API), SQLite, and real MongoDB, MySQL and PostgreSQL containers.
 
@@ -598,6 +727,7 @@ Unhandled promise rejections and uncaught exceptions are also logged at the proc
 | `npm run commands:deploy` | Register slash commands with Discord now, even if they haven't changed. Add `-- --clear-global` to remove old global commands after switching to `scope: guild`. |
 | `npm run setup` | Interactive setup for credentials and the database. |
 | `npm run db:check` | Test the database connection without starting the bot. |
+| `npm run health` | Ask the running bot whether it is connected to Discord (exit code 0 or 1). |
 
 ## Project Structure
 
@@ -616,9 +746,12 @@ echo-discord/
 │   │   ├── botClientOptions.js   # Discord client built from config/bot.yml
 │   │   ├── config.js             # Loads and validates config/bot.yml (botConfig)
 │   │   ├── guards.js             # Command rules: cooldowns, permissions, guildOnly, ownerOnly
+│   │   ├── health.js             # Health endpoint
+│   │   ├── i18n.js               # Translations: t()
 │   │   ├── loadHandlers.js       # Imports everything in handlers/
 │   │   ├── registry.js           # Command keys and customId matching for components
-│   │   └── reply.js              # respond(): reply, edit or follow up, whatever the state
+│   │   ├── reply.js              # respond(): reply, edit or follow up, whatever the state
+│   │   └── tasks.js              # Scheduled task runner (client.tasks)
 │   ├── commands/<category>/      # Slash commands
 │   ├── components/<category>/    # Buttons, select menus, modals
 │   ├── database/
@@ -628,14 +761,17 @@ echo-discord/
 │   │   ├── check.js              # npm run db:check
 │   │   └── index.js              # defineModel(), db, connectDatabase()
 │   ├── events/<category>/        # Discord event listeners
-│   ├── handlers/loaders/         # Command, event and component loaders; command deployment
 │   ├── generators/               # npm run make:* (templates.js holds the file templates)
+│   ├── handlers/loaders/         # Command, event, component and task loaders; command deployment
+│   ├── locales/                  # Your translations (<locale>.yml), if any
 │   ├── setup/                    # npm run setup; installDriver.js (used by the Dockerfile)
 │   ├── bot.js                    # Bot process (one per shard)
 │   ├── dev.js                    # npm run start:dev: watches files and restarts the bot
+│   ├── healthcheck.js            # npm run health (the Docker HEALTHCHECK)
 │   ├── logger.js                 # Winston logger
+│   ├── tasks/                    # Your scheduled tasks, if any
 │   └── shard.js                  # Entry point: sharding manager
-├── test/                     # npm test: bot/ (config, command registration), database/
+├── test/                     # npm test: bot/ (framework), database/ (all five databases)
 ├── .dockerignore
 ├── .env.example              # Template for .env
 ├── Dockerfile                # Production image

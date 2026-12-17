@@ -6,6 +6,7 @@ import {
 } from "discord.js";
 import generator from "generate-password";
 import { botConfig } from "../../bot/config.js";
+import { frameworkText } from "../../bot/i18n.js";
 import { respond } from "../../bot/reply.js";
 
 export default {
@@ -15,7 +16,10 @@ export default {
 
     // `errors`, `messages.error` and `logging.channels.errors` in config/bot.yml
     const { supportUrl, ephemeral, color, codeLength } = botConfig.errors;
-    const text = botConfig.messages.error;
+    // In the user's language when src/locales has it, else `messages.error` in config/bot.yml.
+    const text = Object.fromEntries(
+      Object.keys(botConfig.messages.error).map((key) => [key, frameworkText(interaction, `error.${key}`)])
+    );
 
     const errorCode = generator.generate({
       length: codeLength,

@@ -8,6 +8,9 @@ import loadEvents from './handlers/loaders/loadEvents.js';
 import loadComponents from './handlers/loaders/loadComponents.js';
 import loadCommands from './handlers/loaders/loadCommands.js';
 import deployCommands from './handlers/loaders/deployCommands.js';
+import loadTasks from './handlers/loaders/loadTasks.js';
+import { reloadTranslations } from './bot/i18n.js';
+import { clientHealth, startHealthServer } from './bot/health.js';
 import { botConfig, PRIVILEGED_INTENTS } from './bot/config.js';
 import { connectDatabase, db } from './database/index.js'; // 🗄️ Database (config/database.yml)
 
@@ -19,6 +22,7 @@ const gracefulShutdown = async (signal) => {
     logger.info(`System >> ${signal} received. Initiating graceful shutdown...`);
 
     try {
+        client.tasks?.stop();
         await client.destroy();
         logger.info('Client destroyed successfully.');
         await db.close();
@@ -64,6 +68,14 @@ const startBot = async () => {
         await loadCommands();
         await loadEvents();
         await loadComponents();
+
+        // 🌍 Translations (src/locales) and ⏱️ scheduled tasks (src/tasks), which start once online
+        for (const problem of reloadTranslations()) logger.warn(`⚠️ Translations: ${problem}`);
+        await loadTasks();
+        client.once(Events.ClientReady, () => client.tasks.start(client));
+
+        // 🩺 Health endpoint. Under the sharding manager, src/shard.js serves it for all shards.
+        if (!client.shard) startHealthServer(botConfig.health, clientHealth(client, Date.now()), logger);
 
         // 📝 Register slash commands: first shard only, and only when they changed (commands.autoDeploy)
         if (botConfig.commands.autoDeploy && (client.shard?.ids?.[0] ?? 0) === 0) {

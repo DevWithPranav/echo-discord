@@ -10,10 +10,13 @@ import { PLANS } from "./templates.js";
 
 const USAGE = `Usage:
   npm run make:command   <name>      [-- --description "..." --category general]
+  npm run make:subcommand <command> <name> [-- --group <group> --description "..."]
   npm run make:context   <name>      [-- --type user|message --category general]
   npm run make:component <customId>  [-- --kind button|select|modal --category buttons]
   npm run make:event     <EventName> [-- --once --category guild]
   npm run make:model     <Name>      [-- --table tickets]
+  npm run make:locale    <locale>    (a Discord locale like de, es-ES or pt-BR)
+  npm run make:task      <name>      [-- --every 1h | --cron "0 9 * * *"]
 Add --force to overwrite an existing file. Leave the name out to be asked.`;
 
 const say = (message) => console.log("🧱 Make".cyan, ">>".blue, message);
@@ -23,6 +26,11 @@ async function ask(kind, values) {
   const { input, select, confirm } = await import("@inquirer/prompts");
 
   switch (kind) {
+    case "subcommand":
+      values.command = await input({ message: "Command (e.g. ticket):" });
+      values.name = await input({ message: "Subcommand (e.g. open):" });
+      values.group ??= (await input({ message: "Group (optional, e.g. admin):" })).trim() || undefined;
+      break;
     case "command":
       values.name = await input({ message: "Command name (lowercase, e.g. ping):" });
       values.description ??= await input({ message: "Description:", default: `Describe what /${values.name} does` });
@@ -41,6 +49,19 @@ async function ask(kind, values) {
       break;
     case "model":
       values.name = await input({ message: "Model name (e.g. Ticket):" });
+      break;
+    case "task":
+      values.name = await input({ message: "Task name (e.g. daily-report):" });
+      if (values.every === undefined && values.cron === undefined) {
+        values.every = await input({ message: 'Run every (e.g. 30s, 5m, 1h, 1d), or leave empty for a cron schedule:' });
+        if (!values.every.trim()) {
+          delete values.every;
+          values.cron = await input({ message: 'Cron schedule (e.g. "0 9 * * *" = daily at 09:00):' });
+        }
+      }
+      break;
+    case "locale":
+      values.locale = await input({ message: "Discord locale (e.g. de, es-ES, pt-BR):" });
       break;
   }
 }
@@ -64,38 +85,49 @@ async function main() {
       type: { type: "string" },
       kind: { type: "string" },
       table: { type: "string" },
+      group: { type: "string" },
+      every: { type: "string" },
+      cron: { type: "string" },
       once: { type: "boolean" },
       force: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
-  const [kind, name] = positionals;
+  const [kind, ...names] = positionals;
+  const name = names[0];
   if (values.help || !PLANS[kind]) {
     console.log(USAGE);
     process.exit(values.help ? 0 : 1);
   }
 
   const input = { ...values };
-  if (name === undefined) await ask(kind, input);
+  if (name === undefined || (kind === "subcommand" && names.length < 2)) await ask(kind, input);
+  else if (kind === "subcommand") [input.command, input.name] = names;
   else if (kind === "component") input.customId = name;
   else if (kind === "event") input.event = name;
+  else if (kind === "locale") input.locale = name;
   else input.name = name;
 
   const config = loadBotConfig(); // normal settings, not the development ones
-  const plan = PLANS[kind](input, { paths: config.paths, intents: config.client.intents });
-  const shown = path.relative(PROJECT_ROOT, plan.file);
+  const plan = PLANS[kind](input, { paths: config.paths, intents: config.client.intents, messages: config.messages });
+  // Most plans are one file; optional files (like a command folder's _command.js) are only written when missing.
+  const files = (plan.files ?? [{ file: plan.file, content: plan.content }]).filter((entry) => !(entry.optional && fs.existsSync(entry.file)));
 
-  if (fs.existsSync(plan.file) && !values.force) {
-    throw new Error(`${shown} already exists. Add -- --force to overwrite it.`);
+  for (const entry of files) {
+    if (fs.existsSync(entry.file) && !values.force) {
+      throw new Error(`${path.relative(PROJECT_ROOT, entry.file)} already exists. Add -- --force to overwrite it.`);
+    }
   }
   if (kind === "model") {
     const other = findModelDefinedElsewhere(config.paths.models, path.basename(plan.file, ".js"), plan.file);
     if (other) throw new Error(`${path.relative(PROJECT_ROOT, other)} already defines this model.`);
   }
 
-  fs.mkdirSync(path.dirname(plan.file), { recursive: true });
-  fs.writeFileSync(plan.file, plan.content);
-  say(`Created ${shown}`.green);
+  for (const entry of files) {
+    fs.mkdirSync(path.dirname(entry.file), { recursive: true });
+    fs.writeFileSync(entry.file, entry.content);
+    say(`Created ${path.relative(PROJECT_ROOT, entry.file)}`.green);
+  }
   for (const note of plan.notes) console.log(`  ${note}`.grey);
 }
 
