@@ -1,0 +1,63 @@
+# Run the bot:                 docker compose up -d --build
+# Follow its logs:             docker compose logs -f bot
+# Stop it:                     docker compose down
+#
+# Optional local database (pick the one in config/database.yml):
+#   docker compose --profile mysql up -d --build
+# Set MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD / POSTGRES_PASSWORD in .env first
+# (these databases have no published ports; only the bot can reach them).
+# Then point .env at the service name instead of localhost, e.g.
+#   MYSQL_URL=mysql://echo:<MYSQL_PASSWORD>@mysql:3306/echo_bot
+#   POSTGRES_URL=postgres://echo:<POSTGRES_PASSWORD>@postgres:5432/echo_bot
+#   MONGO_URI=mongodb://mongodb:27017
+
+services:
+  bot:
+    build:
+      context: .
+      args:
+        # Blank = install the driver for the database in config/database.yml
+        DB_DRIVER: ${DB_DRIVER:-}
+    image: echo-discord:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - logs:/app/logs
+      - data:/app/data # SQLite database file (driver: sqlite)
+
+  mongodb:
+    image: mongo:8
+    profiles: [mongodb]
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+
+  mysql:
+    image: mysql:8.4
+    profiles: [mysql]
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: echo_bot
+      MYSQL_USER: echo
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-root}
+    volumes:
+      - mysql-data:/var/lib/mysql
+
+  postgres:
+    image: postgres:17
+    profiles: [postgres]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: echo_bot
+      POSTGRES_USER: echo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  logs:
+  data:
+  mongo-data:
+  mysql-data:
+  postgres-data:

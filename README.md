@@ -19,6 +19,7 @@ Echo Discord gives you the structure a real bot needs from day one: file-based c
   - [Events](#events)
   - [Components](#components)
 - [Database](#database)
+- [Docker](#docker)
 - [Logging and Error Handling](#logging-and-error-handling)
 - [Scripts](#scripts)
 - [Project Structure](#project-structure)
@@ -246,6 +247,59 @@ export default {
 
 **Other ways in.** Models are also available as `client.db.model("User")`. For queries the API does not cover, `client.db.raw` exposes the underlying client: a knex instance (SQLite, MySQL, PostgreSQL), a mongoose connection (MongoDB), or `{ query(sql, params) }` (D1).
 
+## Docker
+
+The image contains the production dependencies plus **only the database driver selected in `config/database.yml`**. It runs as the non-root `node` user and reads secrets from `.env` at runtime, so they are never baked into the image.
+
+1. Fill in `.env` and `config/database.yml` (for example with `npm run setup`).
+2. Build and start the bot:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+3. Follow the logs, or stop the bot:
+
+   ```bash
+   docker compose logs -f bot
+   docker compose down
+   ```
+
+Logs are stored in the `logs` volume and a SQLite database file in the `data` volume, so both survive rebuilds. The bot restarts automatically (`restart: unless-stopped`), including when its database isn't reachable yet.
+
+> [!NOTE]
+> Changing `driver` in `config/database.yml` needs a rebuild (`docker compose up -d --build`) so the image gets the right driver. To install a specific driver instead, set `DB_DRIVER`: `DB_DRIVER=mysql docker compose build`.
+
+> [!TIP]
+> Keep `NODE_ENV=development` in `.env` if you want full logs in `docker compose logs`. With `NODE_ENV=production`, the logger writes to the log files only.
+
+### Running a local database in Docker
+
+`docker-compose.yml` also defines MongoDB, MySQL and PostgreSQL services behind profiles. They have no published ports, so only the bot can reach them.
+
+1. Set the database password in `.env`: `POSTGRES_PASSWORD`, or `MYSQL_PASSWORD` and `MYSQL_ROOT_PASSWORD`.
+2. Point the connection setting at the **service name** instead of `localhost`:
+
+   ```env
+   POSTGRES_URL=postgres://echo:<POSTGRES_PASSWORD>@postgres:5432/echo_bot
+   MYSQL_URL=mysql://echo:<MYSQL_PASSWORD>@mysql:3306/echo_bot
+   MONGO_URI=mongodb://mongodb:27017
+   ```
+
+3. Start the bot together with the database's profile:
+
+   ```bash
+   docker compose --profile postgres up -d --build
+   ```
+
+### Without Compose
+
+```bash
+docker build -t echo-discord .
+docker run -d --name echo-discord --env-file .env \
+  -v echo-logs:/app/logs -v echo-data:/app/data echo-discord
+```
+
 ## Logging and Error Handling
 
 **Logging.** Import the shared logger instead of calling `console` directly:
@@ -295,11 +349,14 @@ echo-discord/
 │   │   └── index.js              # defineModel(), db, connectDatabase()
 │   ├── events/<category>/        # Discord event listeners
 │   ├── handlers/loaders/         # Command, event and component loaders; command deployment
-│   ├── setup/                    # npm run setup
+│   ├── setup/                    # npm run setup; installDriver.js (used by the Dockerfile)
 │   ├── bot.js                    # Bot process (one per shard)
 │   ├── logger.js                 # Winston logger
 │   └── shard.js                  # Entry point: sharding manager
+├── .dockerignore
 ├── .env.example              # Template for .env
+├── Dockerfile                # Production image
+├── docker-compose.yml        # Bot and optional local databases
 ├── LICENSE
 └── package.json
 ```
