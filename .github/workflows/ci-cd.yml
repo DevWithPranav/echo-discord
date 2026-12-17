@@ -1,0 +1,278 @@
+name: CI/CD
+
+# Code only reaches these branches through pull requests (see pr-policy.yml):
+#   dev         → checks + tests + Docker build
+#   dev-server  → … + image :dev-server → deploy to the dev server
+#   staging     → … + image :staging → deploy to staging
+#   production  → … + image :production (+ :X.Y.Z, :X.Y, :latest for a new version) → approval
+#                 → deploy → npm publish (create-echo-discord) → branch release-vX.Y.Z + GitHub Release
+#   LTS         → … + image :lts
+#   pull requests → checks + tests + Docker build (nothing is published)
+
+on:
+  push:
+    branches: [dev, dev-server, staging, production, LTS]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  # Cancel superseded runs on pull requests only; never interrupt a publish or deploy.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Syntax check
+        run: find src test create -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Lint GitHub workflows
+        if: matrix.node == 24
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
+
+  test:
+    name: Database tests
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: echo_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: echo_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+      mongodb:
+        image: mongo:8
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd="mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok'"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install every database driver (test only, not saved)
+        run: npm install --no-save --no-audit --no-fund better-sqlite3 mongoose mysql2 pg
+
+      - name: Run tests against D1 (mock), SQLite, MongoDB, MySQL and PostgreSQL
+        run: npm test
+        env:
+          TEST_REQUIRE_ALL: "1" # fail instead of skipping when a database is unavailable
+          TEST_MONGO_URI: mongodb://127.0.0.1:27017
+          TEST_MYSQL_URL: mysql://root:test@127.0.0.1:3306/echo_test?allowPublicKeyRetrieval=true
+          TEST_POSTGRES_URL: postgres://postgres:test@127.0.0.1:5432/echo_test
+
+  image:
+    name: Docker image
+    needs: [check, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.info.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
+      version: ${{ steps.info.outputs.version }}
+      release: ${{ steps.info.outputs.release }}
+      environment: ${{ steps.info.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Decide what to publish
+        id: info
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          version="$(node -p "require('./package.json').version")"
+          publish=false
+          release=false
+          environment=""
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            case "$GITHUB_REF_NAME" in
+              dev-server|staging|production) publish=true; environment="$GITHUB_REF_NAME" ;;
+              LTS) publish=true ;;
+            esac
+          fi
+          # A production push releases a new version once: release-vX.Y.Z is created only after it is published.
+          if [ "$GITHUB_REF_NAME" = "production" ] && [ "$publish" = "true" ]; then
+            if git ls-remote --exit-code --heads origin "refs/heads/release-v${version}" > /dev/null; then
+              echo "::warning title=Version already released::release-v${version} already exists. Bump \"version\" in package.json to release a new version."
+            else
+              release=true
+            fi
+          fi
+          {
+            echo "image=${image}"
+            echo "version=${version}"
+            echo "minor=${version%.*}"
+            echo "publish=${publish}"
+            echo "release=${release}"
+            echo "environment=${environment}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.info.outputs.image }}
+          flavor: latest=false
+          tags: |
+            type=ref,event=branch,enable=${{ github.ref_name != 'LTS' }}
+            type=raw,value=lts,enable=${{ github.event_name == 'push' && github.ref_name == 'LTS' }}
+            type=ref,event=pr
+            type=sha,prefix=sha-
+            type=raw,value=${{ steps.info.outputs.version }},enable=${{ steps.info.outputs.release }}
+            type=raw,value=${{ steps.info.outputs.minor }},enable=${{ steps.info.outputs.release }}
+            type=raw,value=latest,enable=${{ steps.info.outputs.release }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        if: steps.info.outputs.publish == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build${{ steps.info.outputs.publish == 'true' && ' and push' || '' }}
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: ${{ steps.info.outputs.publish == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy (${{ needs.image.outputs.environment }})
+    needs: image
+    if: needs.image.outputs.environment != ''
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ needs.image.outputs.environment }}
+      image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
+    secrets: inherit
+
+  npm:
+    name: Publish to npm
+    needs: [image, deploy]
+    # Only after production really deployed (not skipped for missing secrets) a new version.
+    if: needs.image.outputs.environment == 'production' && needs.image.outputs.release == 'true' && needs.deploy.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (no npm token stored on GitHub) and provenance
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+    env:
+      VERSION: ${{ needs.image.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Build create-echo-discord
+        run: node create/build.js
+
+      - name: Publish create-echo-discord@${{ needs.image.outputs.version }}
+        id: publish
+        env:
+          ENABLED: ${{ vars.NPM_PUBLISH }}
+        working-directory: dist/create-echo-discord
+        run: |
+          if [ "$ENABLED" != "true" ]; then
+            echo "::warning title=npm publishing is off::Set up trusted publishing for create-echo-discord on npmjs.com, then set the repository variable NPM_PUBLISH=true. No release branch is created until a version is published."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if npm view "create-echo-discord@${VERSION}" version > /dev/null 2>&1; then
+            echo "create-echo-discord@${VERSION} is already on npm."
+          else
+            npm publish --provenance --access public
+          fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Release branch
+    needs: [image, npm]
+    if: needs.npm.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release-v${{ needs.image.outputs.version }} branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.image.outputs.version }}
+        run: |
+          # The release branch points at exactly what was deployed and published.
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/release-v${VERSION}" > /dev/null 2>&1; then
+            echo "release-v${VERSION} already exists."
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/heads/release-v${VERSION}" -f "sha=${GITHUB_SHA}" > /dev/null
+            echo "Created release-v${VERSION} at ${GITHUB_SHA}."
+          fi
+
+      - name: Create the GitHub Release v${{ needs.image.outputs.version }} from that branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.image.outputs.version }}
+          IMAGE: ${{ needs.image.outputs.image }}
+        run: |
+          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release v${VERSION} already exists."
+            exit 0
+          fi
+          gh release create "v${VERSION}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "release-v${VERSION}" \
+            --title "Echo Discord v${VERSION}" \
+            --latest \
+            --generate-notes \
+            --notes "Install: \`npm create echo-discord@${VERSION}\` · Docker image: \`${IMAGE}:${VERSION}\` · Branch: \`release-v${VERSION}\`"

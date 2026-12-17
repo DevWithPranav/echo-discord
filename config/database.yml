@@ -8,7 +8,8 @@
 
 # Which database the bot uses:
 #   d1 | sqlite | mongodb | mysql (also MariaDB) | postgres | none
-driver: d1
+# "none" runs the bot without a database. Run `npm run setup` to choose one.
+driver: none
 
 # Create missing tables/collections and columns for your models on startup.
 # It only ever adds — it never drops or changes existing data.
@@ -45,6 +46,10 @@ connections:
     # database: echo_bot
     # ssl: false
     # pool: 10
+    # MySQL 8+ logs in with caching_sha2_password, which needs either ssl: true
+    # or allowPublicKeyRetrieval: true (only on a trusted network, e.g. Docker).
+    # Both can also go in the URL: mysql://…/database?allowPublicKeyRetrieval=true
+    # allowPublicKeyRetrieval: false
 
   # PostgreSQL                             Driver: npm install pg
   postgres:

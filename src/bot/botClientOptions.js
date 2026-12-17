@@ -1,45 +1,16 @@
-import { Client, GatewayIntentBits, Partials } from "discord.js";
+import { Client, GatewayIntentBits, Options, Partials } from "discord.js";
+import { botConfig } from "./config.js";
 
+const { intents, partials, allowedMentions, cacheLimits } = botConfig.client;
+
+// Everything here comes from `client` in config/bot.yml.
+// No `shards` option on purpose: under the ShardingManager (src/shard.js) each process
+// receives its own shard IDs from the manager; setting it here would override them.
 const client = new Client({
-  shards: 'auto',
-
-  allowedMentions: {
-    parse: ['users', 'roles', 'everyone'],
-    repliedUser: true,
-  },
-
-  partials: [
-    Partials.User,
-    Partials.Channel,
-    Partials.Message,
-    Partials.Reaction,
-    Partials.GuildMember,
-    Partials.GuildScheduledEvent,
-  ],
-
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMembers,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildMessageReactions,
-    GatewayIntentBits.GuildMessageTyping,
-    GatewayIntentBits.GuildPresences,
-    GatewayIntentBits.GuildVoiceStates,
-    GatewayIntentBits.GuildScheduledEvents,
-    GatewayIntentBits.GuildEmojisAndStickers,
-    GatewayIntentBits.GuildWebhooks,
-    GatewayIntentBits.GuildIntegrations,
-    GatewayIntentBits.GuildInvites,
-    GatewayIntentBits.GuildModeration,
-    GatewayIntentBits.AutoModerationConfiguration,
-    GatewayIntentBits.AutoModerationExecution,
-    GatewayIntentBits.DirectMessages,
-    GatewayIntentBits.DirectMessageReactions,
-    GatewayIntentBits.DirectMessageTyping,
-    GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMessagePolls,        // Optional/experimental
-    GatewayIntentBits.DirectMessagePolls,       // Optional/experimental
-  ],
+  intents: intents.map((name) => GatewayIntentBits[name]),
+  partials: partials.map((name) => Partials[name]),
+  allowedMentions: { parse: [...allowedMentions.parse], repliedUser: allowedMentions.repliedUser },
+  makeCache: Options.cacheWithLimits({ ...Options.DefaultMakeCacheSettings, ...cacheLimits }),
 });
 
 export default client;
