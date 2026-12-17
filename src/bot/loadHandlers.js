@@ -1,16 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import colors from 'colors';
 import logger from '../logger.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { botConfig } from './config.js';
 
 const loadHandlers = async () => {
   console.log('🧩 System'.cyan, '>>'.blue, 'Loading Handlers...'.green);
 
-  const handlersRootPath = path.join(__dirname, '..', 'handlers');
+  const handlersRootPath = botConfig.paths.handlers; // `paths.handlers` in config/bot.yml
 
   if (!fs.existsSync(handlersRootPath)) {
     console.warn(

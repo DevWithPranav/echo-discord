@@ -1,13 +1,25 @@
 {
   "name": "echo-discord",
-  "version": "2.1.1",
+  "version": "2.6.0",
   "main": "src/shard.js",
   "type": "module",
   "scripts": {
     "start": "node ./src/shard.js",
-    "start:dev": "node ./src/shard.js",
+    "start:dev": "node ./src/dev.js",
     "setup": "node ./src/setup/index.js",
-    "db:check": "node ./src/database/check.js"
+    "db:check": "node ./src/database/check.js",
+    "test": "node --test \"test/**/*.test.js\"",
+    "commands:deploy": "node ./src/handlers/loaders/deployCommands.js",
+    "make:command": "node ./src/generators/make.js command",
+    "make:context": "node ./src/generators/make.js context",
+    "make:component": "node ./src/generators/make.js component",
+    "make:event": "node ./src/generators/make.js event",
+    "make:model": "node ./src/generators/make.js model",
+    "make:subcommand": "node ./src/generators/make.js subcommand",
+    "make:locale": "node ./src/generators/make.js locale",
+    "health": "node ./src/healthcheck.js",
+    "make:task": "node ./src/generators/make.js task",
+    "create:build": "node ./create/build.js"
   },
   "author": "DevWithPranav",
   "license": "MIT",
@@ -15,6 +27,7 @@
   "dependencies": {
     "@inquirer/prompts": "^10.0.1",
     "colors": "^1.4.0",
+    "croner": "^11.2.0",
     "discord.js": "^14.28.1",
     "dotenv": "^18.0.10",
     "generate-password": "^1.7.1",

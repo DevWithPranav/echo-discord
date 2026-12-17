@@ -22,8 +22,10 @@ function parseUrl(driver, url) {
 
 function mysqlConnection(c) {
   let base;
+  let params = new URLSearchParams();
   if (c.url) {
     const u = parseUrl("mysql", c.url);
+    params = u.searchParams;
     base = {
       host: u.hostname,
       port: toPort(u.port),
@@ -34,12 +36,20 @@ function mysqlConnection(c) {
   } else {
     base = { host: c.host, port: toPort(c.port), user: c.user, password: c.password, database: c.database };
   }
-  const ssl = c.ssl === undefined || c.ssl === null || c.ssl === "" ? undefined : c.ssl;
+  // Settings can also be given as URL parameters: mysql://…/db?ssl=true&allowPublicKeyRetrieval=true
+  const setting = (key) => {
+    const value = c[key] ?? params.get(key);
+    return value === undefined || value === null || value === "" ? undefined : value;
+  };
+  const ssl = setting("ssl");
+  const allowPublicKeyRetrieval = setting("allowPublicKeyRetrieval");
   return {
     ...base,
     timezone: "Z", // store and read DATETIME values as UTC
     charset: "utf8mb4",
     ...(ssl !== undefined && toBool(ssl) ? { ssl: typeof ssl === "object" ? ssl : {} } : {}),
+    // MySQL 8's default login (caching_sha2_password) needs TLS or this flag. Only use it on a trusted network.
+    ...(allowPublicKeyRetrieval !== undefined ? { allowPublicKeyRetrieval: toBool(allowPublicKeyRetrieval) } : {}),
   };
 }
 

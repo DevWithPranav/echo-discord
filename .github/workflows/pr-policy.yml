@@ -1,0 +1,48 @@
+name: PR policy
+
+# Enforces the branch flow (a required check on every protected branch):
+#   any feature/fix branch → dev → dev-server → staging → production
+#   PRs labelled "LTS" → LTS (and PRs into LTS need the label)
+# GitHub rulesets make PRs mandatory; this check decides which PRs may go where.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    name: PR policy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source and target branches
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          LTS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'LTS') }}
+        run: |
+          set -u
+          fail() { echo "::error title=PR not allowed::$1"; exit 1; }
+          # A promotion must come from this repository's own branch, not a fork's branch of the same name.
+          from() { [ "$SAME_REPO" = "true" ] && [ "$HEAD" = "$1" ]; }
+
+          if [ "$LTS_LABEL" = "true" ] && [ "$BASE" != "LTS" ]; then
+            fail "PRs labelled LTS must target the LTS branch (this one targets $BASE)."
+          fi
+
+          case "$BASE" in
+            dev)
+              case "$HEAD" in
+                dev-server|staging|production|LTS|release-v*)
+                  if [ "$SAME_REPO" = "true" ]; then fail "Work starts on a new branch from dev; $HEAD can't be merged back into dev."; fi ;;
+              esac ;;
+            dev-server) from dev || fail "dev-server only accepts PRs from dev (this one is from $HEAD)." ;;
+            staging) from dev-server || fail "staging only accepts PRs from dev-server (this one is from $HEAD)." ;;
+            production) from staging || fail "production only accepts PRs from staging (this one is from $HEAD)." ;;
+            LTS) [ "$LTS_LABEL" = "true" ] || fail "PRs into LTS need the LTS label." ;;
+            release-v*) fail "Release branches are created by CI after a production release and never change." ;;
+          esac
+          echo "OK: $HEAD → $BASE"
