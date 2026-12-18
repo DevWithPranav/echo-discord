@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest something that would make building bots with Echo Discord easier.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Echo Discord is a framework, so the best features help every bot built on it: less boilerplate, better defaults, clearer errors.
+        Features for one particular bot usually belong in that bot's own code.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what makes it hard today?
+      placeholder: Every bot I build needs ..., and I end up writing ... each time.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How would you like it to work? A config snippet or example command file helps.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you've tried.
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to open a pull request for this myself.

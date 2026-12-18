@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/DevWithPranav/echo-discord/security/advisories/new
+    about: Report security problems privately, never in a public issue.
+  - name: Documentation
+    url: https://github.com/DevWithPranav/echo-discord#readme
+    about: Setup, configuration and examples for every feature.
+  - name: discord.js documentation
+    url: https://discord.js.org
+    about: Questions about the discord.js API itself, rather than Echo Discord.
