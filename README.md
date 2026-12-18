@@ -803,43 +803,15 @@ The `logs/` and `data/` (SQLite) directories are created at runtime and ignored 
 
 ## Contributing
 
-Contributions are welcome. For large changes, open an issue first so the approach can be discussed before you put time into it.
+Contributions are welcome. Read [CONTRIBUTING.md](https://github.com/DevWithPranav/echo-discord/blob/dev/CONTRIBUTING.md) for how to set up the repository, run the tests against every database, and open a pull request. In short: branch from `dev`, and open a pull request back into `dev`. For large changes, open an issue first so the approach can be discussed before you put time into it.
 
-### Branches
-
-| Branch | Purpose |
-|---|---|
-| `dev` | Default branch. All new work is merged here. |
-| `dev-server` | Running on the development server. |
-| `staging` | Release candidate, tested before production. |
-| `production` | Live version. |
-| `release-vX.Y.Z` | Created automatically for each version published to npm. Read-only. |
-| `LTS` | Long-term support fixes. |
-
-No one pushes to these branches directly; every change arrives through a pull request, and the checks must pass before it can be merged.
-
-### Making a change
-
-1. Create a branch from `dev`: `git checkout -b feat/my-feature dev` (use `fix/` for bug fixes and `patch/` for small corrections). Contributors outside the project fork the repository first.
-2. Commit your changes with a clear message and push the branch.
-3. Open a pull request into `dev` that describes what you changed and why.
-
-### Promoting a release
-
-Maintainers move code forward one step at a time, each through a pull request: `dev` → `dev-server` → `staging` → `production`. Use a merge commit (not squash) for these pull requests, so the branches keep the same history. The release branch and npm package are created by CI after the production deploy.
-
-### LTS fixes
-
-Open a pull request into `LTS` and add the `LTS` label. A pull request into `LTS` without the label, or with the label but another target, fails the **PR policy** check.
+Everyone taking part is expected to follow the [Code of Conduct](https://github.com/DevWithPranav/echo-discord/blob/dev/CODE_OF_CONDUCT.md).
 
 ## Reporting Issues
 
-Report bugs and request features through [GitHub Issues](https://github.com/DevWithPranav/echo-discord/issues). For bug reports, include:
+Report bugs and request features through [GitHub Issues](https://github.com/DevWithPranav/echo-discord/issues/new/choose); the forms ask for what's needed to reproduce a problem. Remove tokens and other secrets from anything you paste.
 
-- What you expected to happen, and what happened instead
-- Steps to reproduce the problem
-- Relevant log output or screenshots, **with tokens and other secrets removed**
-- Your Node.js version, operating system and database driver
+Report security vulnerabilities privately, never in a public issue. See [SECURITY.md](https://github.com/DevWithPranav/echo-discord/blob/dev/SECURITY.md).
 
 ## License
 

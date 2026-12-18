@@ -1,0 +1,114 @@
+name: Bug report
+description: Something in Echo Discord doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. **Remove bot tokens, database credentials and other secrets** from everything you paste below.
+        Security problems must not be reported here: see [SECURITY.md](https://github.com/DevWithPranav/echo-discord/blob/dev/SECURITY.md).
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of steps, commands or code that shows the problem.
+      placeholder: |
+        1. Run `npm run make:command hello`
+        2. Add ... to `config/bot.yml`
+        3. Run `npm run start:dev`
+        4. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: Console output or the relevant part of `logs/`. It is formatted as code automatically.
+      render: text
+
+  - type: input
+    id: version
+    attributes:
+      label: Echo Discord version
+      description: "`version` in package.json (or `echoDiscord.version` in a project made with `npm create echo-discord`)."
+      placeholder: "2.6.0"
+    validations:
+      required: true
+
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`.
+      placeholder: "v22.11.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Docker
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - None
+        - Cloudflare D1
+        - SQLite
+        - MongoDB
+        - MySQL / MariaDB
+        - PostgreSQL
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where does the problem seem to be? Pick "Not sure" if you don't know.
+      options:
+        - Not sure
+        - Commands, subcommands or context menus
+        - Events or components
+        - Command rules (cooldowns, permissions)
+        - Database
+        - Configuration (config/bot.yml)
+        - Setup (npm run setup) or generators (npm run make:*)
+        - npm create echo-discord
+        - Sharding or health check
+        - Logging or error reporting
+        - Translations or scheduled tasks
+        - Docker or CI/CD
+        - Documentation
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and this hasn't been reported yet.
+          required: true
+        - label: I removed tokens, credentials and other secrets from this report.
+          required: true
