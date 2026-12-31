@@ -25,10 +25,10 @@
   "license": "MIT",
   "description": "A modular, production-ready Discord bot template built on discord.js v14, with sharding, multi-database support and structured logging.",
   "dependencies": {
-    "@inquirer/prompts": "^10.0.1",
+    "@inquirer/prompts": "^10.0.3",
     "colors": "^1.4.0",
-    "croner": "^11.2.0",
-    "discord.js": "^14.28.1",
+    "croner": "^11.2.1",
+    "discord.js": "^14.29.0",
     "dotenv": "^18.0.10",
     "generate-password": "^1.7.1",
     "knex": "^3.3.0",
@@ -40,6 +40,6 @@
     "node": ">=20.19.0"
   },
   "peerDependencies": {
-    "discord.js": "^14.28.1"
+    "discord.js": "^14.29.0"
   }
 }
